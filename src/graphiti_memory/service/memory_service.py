@@ -2,28 +2,24 @@
 
 from __future__ import annotations
 
-import asyncio
-from datetime import datetime, timedelta
+import json
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
-from graphiti_memory.client.graphiti_client import GraphitiClient
+from graphiti_memory.client.graphiti_client import GraphitiClient, safe_group_id
 from graphiti_memory.config.settings import GraphitiConfig
 from graphiti_memory.exceptions import (
-    DuplicateMemoryError,
     MemoryNotFoundError,
     MemoryStorageError,
 )
 from graphiti_memory.models import (
     ArchitectureMemory,
     BugFixMemory,
-    ConfidenceLevel,
     ConventionMemory,
     DecisionMemory,
-    ImplementationMemory,
     MemoryBase,
     MemoryQuery,
-    MemoryType,
     MemoryUpdate,
     RelationshipMemory,
     SearchResult,
@@ -55,232 +51,178 @@ class MemoryService:
         self.scorer = scorer
         self.logger = logger
 
-        # In-memory cache for frequently accessed memories
-        self._cache: dict[UUID, MemoryBase] = {}
-        self._cache_timestamps: dict[UUID, datetime] = {}
+    # ── Storage model ─────────────────────────────────────────────────────────
+    #
+    # Each memory is one Graphiti episode:
+    #   name               "memory:<uuid>"  (lookup key; several versions may exist)
+    #   content            memory.to_episode_content(), from which Graphiti extracts facts
+    #   source_description JSON of every memory field except content
+    # Search returns Graphiti facts (EntityEdge); each fact lists the episodes it came from,
+    # which map back to memories with their type, scope and confidence intact.
 
-    async def store_memory(
-        self,
-        memory: MemoryBase,
-        check_duplicates: bool = True,
-    ) -> UUID:
-        """
-        Store a memory in the knowledge graph.
+    @staticmethod
+    def episode_name(uuid: UUID) -> str:
+        return f"memory:{uuid}"
 
-        Args:
-            memory: Memory to store
-            check_duplicates: Whether to check for similar memories first
+    def _group_id(self, repository: str, branch: str) -> str:
+        return safe_group_id(repository, branch, self.config.group_id)
 
-        Returns:
-            UUID of stored memory
-        """
+    def _group_ids(self, query: MemoryQuery) -> list[str]:
+        repositories = query.repositories or [self.config.repository_scope]
+        return [self._group_id(repo, self.config.branch_scope) for repo in repositories]
+
+    @staticmethod
+    def _memory_from_episode(episode: Any) -> MemoryBase | None:
+        """Rebuild a memory from an episode written by store_memory; None for foreign episodes."""
+        if not str(episode.name).startswith("memory:"):
+            return None
+        try:
+            fields = json.loads(episode.source_description)
+            return MemoryBase.model_validate({**fields, "content": fields.get("content_text", "")})
+        except (ValueError, TypeError):
+            return None
+
+    async def store_memory(self, memory: MemoryBase, check_duplicates: bool = True) -> UUID:
+        """Store a memory. A near-duplicate of an existing memory updates it instead."""
         with self.logger.log_operation("store", memory.uuid, {"type": memory.memory_type}):
-            # Check for duplicates if enabled
             if check_duplicates and self.config.auto_update_similar:
-                similar = await self._find_similar_memory(memory)
+                similar = await self.find_similar_memory(memory)
                 if similar:
-                    # Update existing instead of creating duplicate
-                    updated = await self._update_existing_memory(
-                        similar, memory, similarity_score=similar[1]
-                    )
-                    return updated
+                    return await self._update_existing_memory(similar, memory, similarity_score=similar[1])
 
-            # Store in Graphiti
+            metadata = memory.model_dump(mode="json", exclude={"content"})
+            metadata["content_text"] = memory.content
             try:
-                episode = await self.client.add_episode(
-                    name=memory.title,
+                await self.client.add_episode(
+                    name=self.episode_name(memory.uuid),
                     episode_body=memory.to_episode_content(),
-                    source="text",
-                    source_description=f"{memory.memory_type.value}:{memory.source or 'unknown'}",
-                    reference_time=memory.created_at,
-                    group_id=self._get_group_id(memory),
+                    source_description=json.dumps(metadata, sort_keys=True),
+                    group_id=self._group_id(memory.repository, memory.branch),
+                    reference_time=memory.updated_at or memory.created_at,
                 )
-
-                # Cache the memory
-                self._cache[memory.uuid] = memory
-                self._cache_timestamps[memory.uuid] = datetime.utcnow()
-
-                self.logger.log_memory_created(
-                    memory.uuid,
-                    memory.memory_type.value,
-                    memory.title,
-                    memory.confidence,
-                )
-
-                return memory.uuid
-
-            except Exception as e:
-                self.logger.log_graphiti_failure(e, "store_memory")
+            except Exception as error:
+                self.logger.log_graphiti_failure(error, "store_memory")
                 if not self.config.fail_silently:
-                    raise MemoryStorageError(f"Failed to store memory: {e}", {"memory_uuid": str(memory.uuid)})
+                    raise MemoryStorageError(
+                        f"Failed to store memory: {error}", {"memory_uuid": str(memory.uuid)}
+                    ) from error
                 return memory.uuid
+
+            self.logger.log_memory_created(memory.uuid, memory.memory_type.value, memory.title, memory.confidence)
+            return memory.uuid
 
     async def retrieve_memory(self, uuid: UUID) -> MemoryBase | None:
-        """
-        Retrieve a memory by UUID.
-
-        Args:
-            uuid: Memory UUID
-
-        Returns:
-            Memory if found, None otherwise
-        """
+        """Latest stored version of a memory, or None."""
         with self.logger.log_operation("retrieve", uuid):
-            # Check cache first
-            if uuid in self._cache:
-                if self._is_cache_valid(uuid):
-                    return self._cache[uuid]
-
             try:
-                # Query from Graphiti
-                node = await self.client.get_entity_node(uuid)
-                if not node:
-                    return None
-
-                # Convert node to memory
-                memory = self._node_to_memory(node)
-
-                # Update cache
-                self._cache[uuid] = memory
-                self._cache_timestamps[uuid] = datetime.utcnow()
-
-                self.logger.log_memory_retrieved(
-                    uuid, memory.confidence, memory.title, "graph_lookup"
-                )
-
-                return memory
-
-            except Exception as e:
-                self.logger.log_graphiti_failure(e, "retrieve_memory")
+                episodes = await self.client.find_episodes_by_name(self.episode_name(uuid))
+            except Exception as error:
+                self.logger.log_graphiti_failure(error, "retrieve_memory")
                 return None
+            versions = [m for m in (self._memory_from_episode(e) for e in episodes) if m is not None]
+            if not versions:
+                return None
+            latest = max(versions, key=lambda m: m.updated_at or m.created_at)
+            self.logger.log_memory_retrieved(uuid, latest.confidence, latest.title, "episode_lookup")
+            return latest
 
     async def search_memories(self, query: MemoryQuery) -> list[SearchResult]:
-        """
-        Search for relevant memories.
+        """Search Graphiti facts and return the memories they came from, most relevant first.
 
-        Args:
-            query: Search query with filters
-
-        Returns:
-            List of search results ranked by relevance
+        Facts Graphiti has invalidated (superseded by later episodes) are skipped. Each
+        memory appears once, with the facts that matched it in ``matched_entities``.
+        Failures return [] so a memory outage never breaks the agent.
         """
         with self.logger.log_operation("search", metadata={"query": query.query_text[:50]}):
+            started = datetime.now(timezone.utc)
             try:
-                # Build search query
-                group_ids = self._get_group_ids(query)
-
-                # Perform semantic search
-                start_time = datetime.utcnow()
-                nodes = await self.client.search_nodes(
-                    query=query.query_text,
-                    group_ids=group_ids,
-                    limit=query.limit * 2,  # Get extra for filtering
+                edges = await self.client.search_edges(
+                    query=query.query_text, group_ids=self._group_ids(query), limit=query.limit * 3
                 )
-                latency_ms = (datetime.utcnow() - start_time).total_seconds() * 1000
-
-                # Convert nodes to search results
-                results = []
-                for node, score in nodes:
-                    memory = self._node_to_memory(node)
-
-                    # Apply filters
-                    if not self._matches_filters(memory, query):
-                        continue
-
-                    # Adjust score based on confidence and recency
-                    adjusted_score = self._adjust_score(
-                        score, memory, query.semantic_weight, query.graph_weight
-                    )
-
-                    if adjusted_score >= query.min_confidence:
-                        results.append(
-                            SearchResult(
-                                memory=memory,
-                                score=adjusted_score,
-                                retrieval_method="semantic_search",
-                            )
-                        )
-
-                    if len(results) >= query.limit:
-                        break
-
-                self.logger.log_search_query(
-                    query.query_text, len(results), latency_ms
-                )
-
-                return results
-
-            except Exception as e:
-                self.logger.log_graphiti_failure(e, "search_memories")
+                current = [edge for edge in edges if edge.invalid_at is None and edge.expired_at is None]
+                episode_uuids = list(dict.fromkeys(uuid for edge in current for uuid in edge.episodes))
+                episodes = {e.uuid: e for e in await self.client.get_episodes(episode_uuids)}
+            except Exception as error:
+                self.logger.log_graphiti_failure(error, "search_memories")
                 return []
 
+            grouped: dict[UUID, tuple[MemoryBase, int, list[str]]] = {}
+            for rank, edge in enumerate(current):
+                for episode_uuid in edge.episodes:
+                    episode = episodes.get(episode_uuid)
+                    memory = self._memory_from_episode(episode) if episode else None
+                    if memory is None or not self._matches_filters(memory, query):
+                        continue
+                    best = grouped.get(memory.uuid)
+                    if best is None:
+                        grouped[memory.uuid] = (memory, rank, [edge.fact])
+                    else:
+                        # Keep the newest version of the memory; record every matching fact.
+                        newer = (
+                            memory
+                            if (memory.updated_at or memory.created_at) > (best[0].updated_at or best[0].created_at)
+                            else best[0]
+                        )
+                        facts = best[2] if edge.fact in best[2] else [*best[2], edge.fact]
+                        grouped[memory.uuid] = (newer, min(best[1], rank), facts)
+
+            ranked = sorted(grouped.values(), key=lambda item: (item[1], str(item[0].uuid)))[: query.limit]
+            results = [
+                SearchResult(
+                    memory=memory,
+                    score=self._relevance(rank, memory),
+                    matched_entities=facts,
+                    retrieval_method="graphiti_hybrid_search",
+                )
+                for memory, rank, facts in ranked
+            ]
+            latency_ms = (datetime.now(timezone.utc) - started).total_seconds() * 1000
+            self.logger.log_search_query(query.query_text, len(results), latency_ms)
+            return results
+
     async def update_memory(self, update: MemoryUpdate) -> MemoryBase | None:
-        """
-        Update an existing memory.
-
-        Args:
-            update: Memory update specification
-
-        Returns:
-            Updated memory if found
-        """
+        """Write a new version of a memory; older versions are removed once it is stored."""
         with self.logger.log_operation("update", update.uuid):
-            # Retrieve existing memory
             existing = await self.retrieve_memory(update.uuid)
             if not existing:
                 raise MemoryNotFoundError(str(update.uuid))
+            old_episodes = await self.client.find_episodes_by_name(self.episode_name(update.uuid))
 
-            # Apply updates
+            changes: dict[str, Any] = {"updated_at": datetime.now(timezone.utc)}
             if update.title is not None:
-                existing.title = update.title
+                changes["title"] = update.title
             if update.content is not None:
-                existing.content = update.content
+                changes["content"] = update.content
             if update.confidence is not None:
-                existing.confidence = update.confidence
+                changes["confidence"] = update.confidence
             elif update.increment_confidence:
-                # Increment confidence (max 1.0)
-                existing.confidence = min(existing.confidence + 0.05, 1.0)
+                changes["confidence"] = min(existing.confidence + 0.05, 1.0)
             if update.tags is not None:
-                existing.tags = update.tags
+                changes["tags"] = update.tags
             if update.metadata is not None:
-                existing.metadata.update(update.metadata)
+                changes["metadata"] = {**existing.metadata, **update.metadata}
+            updated = existing.model_copy(update=changes)
 
-            existing.updated_at = datetime.utcnow()
-
-            # Store updated memory
-            await self.store_memory(existing, check_duplicates=False)
+            await self.store_memory(updated, check_duplicates=False)
+            for episode in old_episodes:
+                await self.client.remove_episode(episode.uuid)
 
             self.logger.log_memory_updated(
                 update.uuid,
                 [f for f in ["title", "content", "confidence", "tags", "metadata"] if getattr(update, f) is not None],
             )
-
-            return existing
+            return updated
 
     async def delete_memory(self, uuid: UUID) -> bool:
-        """
-        Delete a memory.
-
-        Args:
-            uuid: Memory UUID
-
-        Returns:
-            True if deleted successfully
-        """
+        """Remove every stored version of a memory. Graphiti drops facts no other episode supports."""
         with self.logger.log_operation("delete", uuid):
             try:
-                # Remove from Graphiti
-                # Note: We delete the episode, which cascades to entities/edges
-                await self.client.delete_episode(uuid)
-
-                # Remove from cache
-                self._cache.pop(uuid, None)
-                self._cache_timestamps.pop(uuid, None)
-
-                return True
-
-            except Exception as e:
-                self.logger.log_graphiti_failure(e, "delete_memory")
+                episodes = await self.client.find_episodes_by_name(self.episode_name(uuid))
+                for episode in episodes:
+                    await self.client.remove_episode(episode.uuid)
+                return bool(episodes)
+            except Exception as error:
+                self.logger.log_graphiti_failure(error, "delete_memory")
                 return False
 
     async def get_related_memories(
@@ -289,22 +231,16 @@ class MemoryService:
         max_depth: int = 2,
         limit: int = 10,
     ) -> list[tuple[MemoryBase, list[str]]]:
-        """
-        Get memories related through graph relationships.
-
-        Args:
-            uuid: Starting memory UUID
-            max_depth: Maximum graph traversal depth
-            limit: Maximum results
-
-        Returns:
-            List of (memory, relationship_path) tuples
-        """
-        # Implementation would use Graphiti's graph traversal APIs
-        # This is a simplified version
-        results = []
-        # TODO: Implement graph traversal once we have the full Graphiti API
-        return results
+        """Memories that share extracted facts with this one (one hop through Graphiti)."""
+        memory = await self.retrieve_memory(uuid)
+        if memory is None:
+            return []
+        results = await self.search_memories(
+            MemoryQuery(
+                query_text=f"{memory.title} {memory.content}", repositories=[memory.repository], limit=limit + 1
+            )
+        )
+        return [(r.memory, r.matched_entities) for r in results if r.memory.uuid != uuid][:limit]
 
     # Convenience methods for specific memory types
 
@@ -365,6 +301,7 @@ class MemoryService:
         symptoms: list[str] | None = None,
         prevention: str | None = None,
         module: str | None = None,
+        repository: str | None = None,
     ) -> UUID:
         """Store bug fix discovery."""
         memory = BugFixMemory(
@@ -376,7 +313,7 @@ class MemoryService:
             symptoms=symptoms or [],
             prevention=prevention,
             module=module,
-            repository=self.config.repository_scope,
+            repository=repository or self.config.repository_scope,
         )
         return await self.store_memory(memory)
 
@@ -429,25 +366,20 @@ class MemoryService:
 
     # Private helper methods
 
-    async def _find_similar_memory(self, memory: MemoryBase) -> tuple[MemoryBase, float] | None:
-        """Find similar existing memory."""
-        # Search for similar memories
-        query = MemoryQuery(
-            query_text=f"{memory.title} {memory.content}",
-            repositories=[memory.repository],
-            memory_types=[memory.memory_type],
-            limit=5,
-            min_confidence=0.5,
+    async def find_similar_memory(self, memory: MemoryBase) -> tuple[MemoryBase, float] | None:
+        """An existing memory of the same type that is nearly the same text, if any."""
+        results = await self.search_memories(
+            MemoryQuery(
+                query_text=f"{memory.title} {memory.content}",
+                repositories=[memory.repository],
+                memory_types=[memory.memory_type],
+                limit=5,
+            )
         )
-
-        results = await self.search_memories(query)
-
-        # Check similarity
         for result in results:
             similarity = self.scorer.calculate_similarity(memory, result.memory)
-            if similarity >= 0.75:  # High similarity threshold
+            if similarity >= 0.75:
                 return (result.memory, similarity)
-
         return None
 
     async def _update_existing_memory(
@@ -456,50 +388,22 @@ class MemoryService:
         new_memory: MemoryBase,
         similarity_score: float,
     ) -> UUID:
-        """Update existing memory with new information."""
         existing_memory = existing[0]
-
-        # Create update
         update = MemoryUpdate(
             uuid=existing_memory.uuid,
             content=self._merge_content(existing_memory.content, new_memory.content),
-            tags=list(set(existing_memory.tags + new_memory.tags)),
+            tags=sorted(set(existing_memory.tags + new_memory.tags)),
             increment_confidence=True,
         )
+        updated = await self.update_memory(update)
+        return updated.uuid if updated else existing_memory.uuid
 
-        return (await self.update_memory(update)).uuid
+    @staticmethod
+    def _merge_content(existing: str, new: str) -> str:
+        return existing if new in existing else f"{existing}\n\n[Updated]\n{new}"
 
-    def _merge_content(self, existing: str, new: str) -> str:
-        """Merge existing and new content intelligently."""
-        # Simple merge: append new content if not duplicate
-        if new not in existing:
-            return f"{existing}\n\n[Updated]\n{new}"
-        return existing
-
-    def _node_to_memory(self, node: Any) -> MemoryBase:
-        """Convert Graphiti node to memory object."""
-        # This would parse the node data and reconstruct the appropriate memory type
-        # Simplified implementation
-        return ImplementationMemory(
-            uuid=UUID(node.uuid) if isinstance(node.uuid, str) else node.uuid,
-            title=node.name or "Untitled",
-            content=node.summary or "",
-            repository=self.config.repository_scope,
-            created_at=datetime.fromisoformat(node.created_at) if isinstance(node.created_at, str) else node.created_at,
-        )
-
-    def _get_group_id(self, memory: MemoryBase) -> str:
-        """Get group ID for a memory."""
-        return f"{memory.repository}_{memory.branch}_{self.config.group_id}"
-
-    def _get_group_ids(self, query: MemoryQuery) -> list[str]:
-        """Get group IDs for query."""
-        repositories = query.repositories or [self.config.repository_scope]
-        branches = [self.config.branch_scope]  # Could be parameterized
-        return [f"{repo}_{branch}_{self.config.group_id}" for repo in repositories for branch in branches]
-
-    def _matches_filters(self, memory: MemoryBase, query: MemoryQuery) -> bool:
-        """Check if memory matches query filters."""
+    @staticmethod
+    def _matches_filters(memory: MemoryBase, query: MemoryQuery) -> bool:
         if query.memory_types and memory.memory_type not in query.memory_types:
             return False
         if query.repositories and memory.repository not in query.repositories:
@@ -508,39 +412,18 @@ class MemoryService:
             return False
         if query.services and memory.service not in query.services:
             return False
-        if query.min_confidence and memory.confidence < query.min_confidence:
+        if query.tags and not set(query.tags) & set(memory.tags):
+            return False
+        if memory.confidence < query.min_confidence:
             return False
         if query.time_range_days:
-            cutoff = datetime.utcnow() - timedelta(days=query.time_range_days)
-            if memory.created_at < cutoff:
+            created = memory.created_at if memory.created_at.tzinfo else memory.created_at.replace(tzinfo=timezone.utc)
+            if created < datetime.now(timezone.utc) - timedelta(days=query.time_range_days):
                 return False
         return True
 
-    def _adjust_score(
-        self,
-        base_score: float,
-        memory: MemoryBase,
-        semantic_weight: float,
-        graph_weight: float,
-    ) -> float:
-        """Adjust search score based on memory properties."""
-        # Start with base semantic score
-        score = base_score * semantic_weight
-
-        # Add graph-based score component
-        graph_score = self.scorer.calculate_memory_importance(memory)
-        score += graph_score * graph_weight
-
-        # Boost by recency
-        days_old = (datetime.utcnow() - memory.created_at).days
-        recency_boost = max(0, 1.0 - (days_old / 365))  # Decay over 1 year
-        score *= (1.0 + recency_boost * 0.2)
-
-        return min(score, 1.0)
-
-    def _is_cache_valid(self, uuid: UUID) -> bool:
-        """Check if cached memory is still valid."""
-        if uuid not in self._cache_timestamps:
-            return False
-        age = (datetime.utcnow() - self._cache_timestamps[uuid]).total_seconds()
-        return age < self.config.cache_ttl_seconds
+    def _relevance(self, rank: int, memory: MemoryBase) -> float:
+        """Graphiti returns ranked facts without scores: 1.0 for the best, decaying by rank,
+        weighted lightly by how important the scorer considers the memory."""
+        rank_score = 1.0 / (1.0 + rank)
+        return round(min(1.0, 0.8 * rank_score + 0.2 * self.scorer.calculate_memory_importance(memory)), 4)

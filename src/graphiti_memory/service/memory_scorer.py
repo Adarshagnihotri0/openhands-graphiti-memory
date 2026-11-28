@@ -4,19 +4,12 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from uuid import UUID
 
 from graphiti_memory.config.settings import GraphitiConfig
 from graphiti_memory.models import (
-    ArchitectureMemory,
-    BugFixMemory,
     ConfidenceLevel,
-    ConventionMemory,
-    DecisionMemory,
-    ImplementationMemory,
     MemoryBase,
     MemoryType,
-    RelationshipMemory,
 )
 from graphiti_memory.utils.logging import MemoryLogger
 
@@ -116,36 +109,22 @@ class MemoryScorer:
         content_lower = content.lower()
 
         # Priority order for type detection
-        if any(
-            word in content_lower
-            for word in ["architecture", "component", "service", "module", "system"]
-        ):
+        if any(word in content_lower for word in ["architecture", "component", "service", "module", "system"]):
             return MemoryType.ARCHITECTURE.value
 
         if any(word in content_lower for word in ["decision", "chose", "selected", "rationale"]):
             return MemoryType.DECISION.value
 
-        if any(
-            word in content_lower for word in ["bug", "fix", "issue", "error", "solution"]
-        ):
+        if any(word in content_lower for word in ["bug", "fix", "issue", "error", "solution"]):
             return MemoryType.BUG_FIX.value
 
-        if any(
-            word in content_lower
-            for word in ["convention", "pattern", "practice", "standard", "rule"]
-        ):
+        if any(word in content_lower for word in ["convention", "pattern", "practice", "standard", "rule"]):
             return MemoryType.CONVENTION.value
 
-        if any(
-            word in content_lower
-            for word in ["depends", "uses", "imports", "connects", "relates"]
-        ):
+        if any(word in content_lower for word in ["depends", "uses", "imports", "connects", "relates"]):
             return MemoryType.RELATIONSHIP.value
 
-        if any(
-            word in content_lower
-            for word in ["implementation", "feature", "function", "method", "note"]
-        ):
+        if any(word in content_lower for word in ["implementation", "feature", "function", "method", "note"]):
             return MemoryType.IMPLEMENTATION.value
 
         return None
@@ -180,7 +159,7 @@ class MemoryScorer:
         scope_sim = self._scope_similarity(memory1, memory2)
 
         # Weighted combination
-        similarity = (title_sim * 0.3 + content_sim * 0.4 + type_match * 0.2 + scope_sim * 0.1)
+        similarity = title_sim * 0.3 + content_sim * 0.4 + type_match * 0.2 + scope_sim * 0.1
 
         return min(similarity, 1.0)
 

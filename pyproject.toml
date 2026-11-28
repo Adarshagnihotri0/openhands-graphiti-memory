@@ -36,7 +36,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.ruff]
-line-length = 100
+line-length = 120
 target-version = "py310"
 
 [tool.ruff.lint]
@@ -50,7 +50,7 @@ warn_unused_ignores = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["graphiti_memory/tests"]
+testpaths = ["src/graphiti_memory/tests"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/graphiti_memory"]
@@ -60,3 +60,16 @@ dev = [
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
 ]
+
+[[tool.mypy.overrides]]
+# The MCP SDK's server decorators are untyped.
+module = "graphiti_memory.mcp.server"
+disallow_untyped_decorators = false
+disallow_untyped_calls = false
+
+[[tool.mypy.overrides]]
+# Tests are type-checked but need not annotate every fixture and helper.
+module = "graphiti_memory.tests.*"
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false

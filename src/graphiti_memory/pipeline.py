@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
-from datetime import datetime
+import re
+from datetime import datetime, timezone
 from typing import Any
 
 from graphiti_memory.client.graphiti_client import GraphitiClient
@@ -48,10 +48,7 @@ class MemoryPipeline:
         Returns:
             Formatted memory context to inject into task context
         """
-        if not self.client.is_connected:
-            await self.client.initialize()
-
-        # Extract scope from context
+        context = context or {}
         repository = context.get("repository", self.config.repository_scope)
         module = context.get("module")
         service = context.get("service")
@@ -67,7 +64,7 @@ class MemoryPipeline:
             include_relationships=True,
         )
 
-        # Search for relevant memories
+        # search_memories fails open: an unreachable graph yields no memories, not an error.
         memories = await self.service.search_memories(query)
 
         if not memories:
@@ -98,16 +95,11 @@ class MemoryPipeline:
             task_result: Result/outcome of the task
             context: Additional context (repository, module, etc.)
         """
-        if not self.client.is_connected:
-            await self.client.initialize()
-
         # Combine task and result for analysis
         full_context = f"{task_description}\n\nResult:\n{task_result}"
 
         # Determine if we learned something durable
-        should_remember, confidence, memory_type = self.scorer.should_remember(
-            full_context, context
-        )
+        should_remember, confidence, memory_type = self.scorer.should_remember(full_context, context)
 
         if not should_remember:
             self.logger.logger.debug(
@@ -139,17 +131,12 @@ class MemoryPipeline:
         Returns:
             UUID of stored memory if created, None otherwise
         """
-        if not self.client.is_connected:
-            await self.client.initialize()
-
         # Add content type to context
         enriched_context = (context or {}).copy()
         enriched_context["source"] = content_type
 
         # Check if worth remembering
-        should_remember, confidence, memory_type = self.scorer.should_remember(
-            content, enriched_context
-        )
+        should_remember, confidence, memory_type = self.scorer.should_remember(content, enriched_context)
 
         if not should_remember:
             return None
@@ -189,7 +176,7 @@ class MemoryPipeline:
             "total_memories": len(memories),
             "by_type": stats,
             "last_updated": max(
-                (m.memory.updated_at for m in memories), default=datetime.utcnow()
+                (m.memory.updated_at for m in memories), default=datetime.now(timezone.utc)
             ).isoformat(),
         }
 
@@ -237,33 +224,34 @@ class MemoryPipeline:
         """Extract structured knowledge and store it."""
         ctx = context or {}
 
-        # Determine which storage method to use based on type
-        if memory_type == MemoryType.ARCHITECTURE.value or self._is_architecture_content(content):
-            # Extract architecture information
+        kind = memory_type or self._classify(content)
+        repository = ctx.get("repository", self.config.repository_scope)
+
+        if kind == MemoryType.ARCHITECTURE.value:
             extracted = self._extract_architecture(content)
             uuid = await self.service.remember_architecture(
                 title=extracted["title"],
                 content=extracted["content"],
                 component_type=extracted.get("component_type", "unknown"),
                 dependencies=extracted.get("dependencies"),
-                repository=ctx.get("repository", self.config.repository_scope),
+                repository=repository,
                 module=ctx.get("module"),
                 service=ctx.get("service"),
             )
             return str(uuid)
 
-        elif memory_type == MemoryType.DECISION.value or self._is_decision_content(content):
+        if kind == MemoryType.DECISION.value:
             extracted = self._extract_decision(content)
             uuid = await self.service.remember_decision(
                 title=extracted["title"],
                 decision_type=extracted.get("decision_type", "unknown"),
                 rationale=extracted.get("rationale", ""),
                 content=extracted["content"],
-                repository=ctx.get("repository", self.config.repository_scope),
+                repository=repository,
             )
             return str(uuid)
 
-        elif memory_type == MemoryType.BUG_FIX.value or self._is_bug_fix_content(content):
+        if kind == MemoryType.BUG_FIX.value:
             extracted = self._extract_bug_fix(content)
             uuid = await self.service.remember_bug_fix(
                 title=extracted["title"],
@@ -271,17 +259,18 @@ class MemoryPipeline:
                 root_cause=extracted.get("root_cause", ""),
                 solution=extracted.get("solution", ""),
                 module=ctx.get("module"),
+                repository=repository,
             )
             return str(uuid)
 
-        elif memory_type == MemoryType.CONVENTION.value or self._is_convention_content(content):
+        if kind == MemoryType.CONVENTION.value:
             extracted = self._extract_convention(content)
             uuid = await self.service.remember_convention(
                 title=extracted["title"],
                 convention_type=extracted.get("convention_type", "general"),
                 rule=extracted.get("rule", ""),
                 rationale=extracted.get("rationale", ""),
-                repository=ctx.get("repository", self.config.repository_scope),
+                repository=repository,
             )
             return str(uuid)
 
@@ -295,32 +284,40 @@ class MemoryPipeline:
             content=content[:500],  # Limit content length
             feature=ctx.get("feature", ctx.get("task", "unknown")),
             implementation_notes=content[:200],
-            repository=ctx.get("repository", self.config.repository_scope),
+            repository=repository,
             confidence=min(confidence, 1.0),
         )
 
         uuid = await self.service.store_memory(memory)
         return str(uuid)
 
-    def _is_architecture_content(self, content: str) -> bool:
-        """Check if content is about architecture."""
-        keywords = ["architecture", "component", "service", "module", "depends on", "uses", "connects to"]
-        return any(kw in content.lower() for kw in keywords)
+    # Whole-word cues per memory type. Order breaks ties: a bug fix that mentions a
+    # service is still a bug fix, so the more specific kinds come first.
+    _TYPE_CUES: tuple[tuple[str, re.Pattern[str]], ...] = (
+        (
+            MemoryType.BUG_FIX.value,
+            re.compile(r"\b(bug|root cause|regression|crash(?:ed|es)?|fixed|fixes|stack trace)\b", re.I),
+        ),
+        (
+            MemoryType.DECISION.value,
+            re.compile(r"\b(decided|decision|chose|chosen|trade-?offs?|instead of|rationale)\b", re.I),
+        ),
+        (MemoryType.CONVENTION.value, re.compile(r"\b(convention|always|never|must not|naming|style guide)\b", re.I)),
+        (
+            MemoryType.ARCHITECTURE.value,
+            re.compile(r"\b(architecture|depends on|talks to|connects to|calls|publishes to|subscribes to)\b", re.I),
+        ),
+    )
 
-    def _is_decision_content(self, content: str) -> bool:
-        """Check if content is about a design decision."""
-        keywords = ["decision", "chose", "selected", "rationale", "because", "trade-off"]
-        return any(kw in content.lower() for kw in keywords)
-
-    def _is_bug_fix_content(self, content: str) -> bool:
-        """Check if content is about a bug fix."""
-        keywords = ["bug", "fix", "issue", "error", "root cause", "solution", "resolved"]
-        return any(kw in content.lower() for kw in keywords)
-
-    def _is_convention_content(self, content: str) -> bool:
-        """Check if content is about coding conventions."""
-        keywords = ["convention", "pattern", "practice", "standard", "rule", "always", "never"]
-        return any(kw in content.lower() for kw in keywords)
+    @classmethod
+    def _classify(cls, content: str) -> str | None:
+        """Memory type with the most cue matches, or None to store as implementation."""
+        best: tuple[int, str] | None = None
+        for kind, pattern in cls._TYPE_CUES:
+            hits = len(pattern.findall(content))
+            if hits and (best is None or hits > best[0]):
+                best = (hits, kind)
+        return best[1] if best else None
 
     def _extract_architecture(self, content: str) -> dict[str, Any]:
         """Extract architecture information from content."""
@@ -370,7 +367,7 @@ class MemoryPipeline:
     def _generate_title(self, content: str) -> str:
         """Generate a title from content."""
         # Take first meaningful line or first 50 chars
-        lines = [l.strip() for l in content.split("\n") if l.strip()]
+        lines = [line.strip() for line in content.split("\n") if line.strip()]
         if lines:
             return lines[0][:100]
         return content[:100]

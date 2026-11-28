@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, field_validator
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class MemoryType(str, Enum):
@@ -69,12 +73,8 @@ class MemoryBase(BaseModel):
     memory_type: MemoryType = Field(description="Type of memory")
     title: str = Field(description="Brief title/summary")
     content: str = Field(description="Detailed memory content")
-    confidence: float = Field(
-        default=0.8, ge=0.0, le=1.0, description="Confidence score (0-1)"
-    )
-    confidence_level: ConfidenceLevel = Field(
-        default=ConfidenceLevel.MEDIUM, description="Confidence level"
-    )
+    confidence: float = Field(default=0.8, ge=0.0, le=1.0, description="Confidence score (0-1)")
+    confidence_level: ConfidenceLevel = Field(default=ConfidenceLevel.MEDIUM, description="Confidence level")
 
     # Scope metadata
     repository: str = Field(default="default", description="Repository identifier")
@@ -83,8 +83,8 @@ class MemoryBase(BaseModel):
     service: str | None = Field(default=None, description="Service name")
 
     # Temporal metadata
-    created_at: datetime = Field(default_factory=datetime.utcnow, description="Creation timestamp")
-    updated_at: datetime = Field(default_factory=datetime.utcnow, description="Last update timestamp")
+    created_at: datetime = Field(default_factory=_utc_now, description="Creation timestamp")
+    updated_at: datetime = Field(default_factory=_utc_now, description="Last update timestamp")
     valid_at: datetime | None = Field(default=None, description="When this memory is valid")
     invalid_at: datetime | None = Field(default=None, description="When this memory expires")
 

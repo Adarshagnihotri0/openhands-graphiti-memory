@@ -12,21 +12,17 @@ from openhands.sdk.llm import Message, TextContent
 
 class FakeMemoryProvider:
     """Hardcoded memory provider for Milestone 0 validation."""
-    
-    async def retrieve(
-        self,
-        conversation,
-        state
-    ) -> list[Message] | None:
+
+    async def retrieve(self, conversation, state) -> list[Message] | None:
         """
         Return one hardcoded memory.
-        
+
         This proves:
         1. additional_messages parameter works
         2. Message is injected AFTER condenser
         3. Model receives and uses the memory
         """
-        
+
         # Single hardcoded test memory
         memory_text = """# Relevant Project Knowledge
 
@@ -39,19 +35,10 @@ class FakeMemoryProvider:
 • Use Result<T> pattern for error handling.
 
 Use this information if relevant."""
-        
-        return [
-            Message(
-                role="system",
-                content=[TextContent(text=memory_text)]
-            )
-        ]
-    
-    def retrieve_sync(
-        self,
-        conversation,
-        state
-    ) -> list[Message] | None:
+
+        return [Message(role="system", content=[TextContent(text=memory_text)])]
+
+    def retrieve_sync(self, conversation, state) -> list[Message] | None:
         """Sync version for Agent.step()."""
         return self.retrieve.__wrapped__(self, conversation, state)
 
@@ -98,9 +85,9 @@ _messages_or_condensation = await aprepare_llm_messages(
 async def test_fake_provider_injects():
     """Verify fake provider injects memory."""
     provider = FakeMemoryProvider()
-    
+
     messages = await provider.retrieve(None, None)
-    
+
     assert messages is not None
     assert len(messages) == 1
     assert messages[0].role == "system"
@@ -110,4 +97,5 @@ async def test_fake_provider_injects():
 
 if __name__ == "__main__":
     import asyncio
+
     asyncio.run(test_fake_provider_injects())

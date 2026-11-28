@@ -18,6 +18,7 @@ from datetime import datetime
 
 # Add parent directory to path
 import sys
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from graphiti_memory.config.settings import GraphitiConfig
@@ -30,12 +31,12 @@ from graphiti_memory.utils.logging import MemoryLogger
 
 async def main():
     """Main quickstart demonstration."""
-    
+
     print("=" * 80)
     print("Graphiti Memory System - Quickstart Example")
     print("=" * 80)
     print()
-    
+
     # Step 1: Initialize Configuration
     print("Step 1: Initializing configuration...")
     config = GraphitiConfig(
@@ -50,19 +51,19 @@ async def main():
     print(f"  ✓ Repository: {config.repository_scope}")
     print(f"  ✓ Group ID: {config.get_scoped_group_id()}")
     print()
-    
+
     # Step 2: Initialize Components
     print("Step 2: Initializing components...")
     logger = MemoryLogger(config)
     client = GraphitiClient(config, logger)
     await client.initialize()
     print(f"  ✓ Client connected: {client.is_connected}")
-    
+
     scorer = MemoryScorer(config, logger)
     service = MemoryService(config, client, scorer, logger)
     print(f"  ✓ Memory service ready")
     print()
-    
+
     # Step 3: Store Architecture Knowledge
     print("Step 3: Storing architecture knowledge...")
     arch_uuid = await service.remember_architecture(
@@ -76,7 +77,7 @@ async def main():
     )
     print(f"  ✓ Stored: {arch_uuid}")
     print()
-    
+
     # Step 4: Store Design Decision
     print("Step 4: Storing design decision...")
     decision_uuid = await service.remember_decision(
@@ -89,7 +90,7 @@ async def main():
     )
     print(f"  ✓ Stored: {decision_uuid}")
     print()
-    
+
     # Step 5: Store Bug Fix
     print("Step 5: Storing bug fix discovery...")
     bug_uuid = await service.remember_bug_fix(
@@ -103,7 +104,7 @@ async def main():
     )
     print(f"  ✓ Stored: {bug_uuid}")
     print()
-    
+
     # Step 6: Store Convention
     print("Step 6: Storing coding convention...")
     conv_uuid = await service.remember_convention(
@@ -122,7 +123,7 @@ async def main():
     )
     print(f"  ✓ Stored: {conv_uuid}")
     print()
-    
+
     # Step 7: Store Relationship
     print("Step 7: Storing entity relationship...")
     rel_uuid = await service.remember_relationship(
@@ -134,10 +135,10 @@ async def main():
     )
     print(f"  ✓ Stored: {rel_uuid}")
     print()
-    
+
     # Step 8: Demonstrate Scoring
     print("Step 8: Testing memory scoring...")
-    
+
     test_content = "AuthService depends on TokenService for JWT validation"
     should_remember, confidence, mem_type = scorer.should_remember(test_content)
     print(f"  Content: '{test_content[:50]}...'")
@@ -145,17 +146,17 @@ async def main():
     print(f"  Confidence: {confidence:.2%}")
     print(f"  Type detected: {mem_type}")
     print()
-    
+
     transient_content = "Hello, can you help me with my code?"
     should_remember2, confidence2, mem_type2 = scorer.should_remember(transient_content)
     print(f"  Content: '{transient_content}'")
     print(f"  Should remember: {should_remember2}")
     print(f"  Confidence: {confidence2:.2%}")
     print()
-    
+
     # Step 9: Search Memories
     print("Step 9: Searching memories...")
-    
+
     # Create search query
     search_results = await service.search_memories(
         MemoryQuery(
@@ -164,13 +165,13 @@ async def main():
             min_confidence=0.5,
         )
     )
-    
+
     print(f"  Found {len(search_results)} results:")
     for idx, result in enumerate(search_results, 1):
         print(f"    {idx}. [{result.memory.memory_type.value}] {result.memory.title}")
         print(f"       Score: {result.score:.2f}, Confidence: {result.memory.confidence:.0%}")
     print()
-    
+
     # Step 10: Get Metrics
     print("Step 10: System metrics...")
     metrics = logger.get_metrics()
@@ -179,13 +180,13 @@ async def main():
         print(f"  Total searches: {metrics['retrieval_count']}")
         print(f"  Average retrieval latency: {metrics['avg_retrieval_latency_ms']:.2f}ms")
     print()
-    
+
     # Step 11: Cleanup
     print("Step 11: Cleaning up...")
     await client.close()
     print(f"  ✓ Client disconnected")
     print()
-    
+
     print("=" * 80)
     print("Quickstart completed successfully!")
     print("=" * 80)

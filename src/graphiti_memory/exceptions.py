@@ -14,7 +14,7 @@ class GraphitiMemoryError(Exception):
         self.details = details or {}
 
 
-class ConnectionError(GraphitiMemoryError):
+class GraphConnectionError(GraphitiMemoryError):
     """Failed to connect to Graphiti database."""
 
     pass
@@ -64,7 +64,7 @@ class ValidationError(GraphitiMemoryError):
     pass
 
 
-class TimeoutError(GraphitiMemoryError):
+class GraphTimeoutError(GraphitiMemoryError):
     """Operation timed out."""
 
     def __init__(self, operation: str, timeout_seconds: float):

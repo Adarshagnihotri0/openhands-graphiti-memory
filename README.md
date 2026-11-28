@@ -1,305 +1,100 @@
-# OpenHands Graphiti Memory System
+# OpenHands Graphiti Memory
 
-Persistent knowledge graph memory for OpenHands AI agents using Graphiti.
-
----
-
-## Problem
-
-OpenHands agents execute tasks but don't remember what they learned. Each session starts from zero.
-
-Existing solutions:
-- **No memory**: Agents re-learn the same codebase relationships repeatedly
-- **Vector-only memory**: Lacks relational context (e.g., "AuthService depends on TokenService")
-- **Graph databases**: Require manual schema design and entity extraction
-
-What's missing: A system that automatically extracts knowledge from task executions and makes it retrievable in future sessions.
-
----
-
-## Goals
-
-Primary goals:
-- Capture execution outcomes automatically
-- Decide what's worth remembering
-- Store in knowledge graph (via Graphiti)
-- Retrieve relevant context for future tasks
-
-Non-goals:
-- Not replacing Graphiti's entity extraction
-- Not implementing custom graph algorithms
-- Not building a general-purpose knowledge base
-- Not handling real-time streaming (batch processing only)
-
----
-
-## Architecture
+**Long-term project memory for OpenHands agents, on a temporal knowledge graph.** After a task, the agent's lesson (a bug's root cause, a design decision, a convention) is stored as a [Graphiti](https://github.com/getzep/graphiti) episode. Before the next task, the facts Graphiti extracted are searched and the memories they came from are injected into the agent's context. It runs as OpenHands hooks or as an MCP server any MCP client can use.
 
 ```
-Task Execution
-      ↓
-Execution Recorder (captures: prompt, response, files changed, success/fail)
-      ↓
-Admission Policy (filters: trivial operations, failed tasks, secrets)
-      ↓
-Metadata Enricher (adds: repository, branch, workspace path)
-      ↓
-Graphiti (entity extraction, relationship mapping, semantic search)
-      ↓
-Knowledge Graph (stored in Neo4j)
+ OpenHands task ends                                   OpenHands task starts
+        │ task + result                                        │ task description
+        ▼                                                      ▼
+  classify (bug fix / decision / convention / ...)      search Graphiti facts (hybrid: BM25 + vectors + graph)
+        │                                                      │ drop facts Graphiti has invalidated
+  near-duplicate? ── yes ─► reinforce existing memory          │ fact → source episodes → memories
+        │ no                                                   │ filter by type, scope, confidence
+        ▼                                                      ▼
+  episode "memory:<uuid>"  ──►  Graphiti extracts       "=== Relevant Project Memory ===" injected into the prompt
+  body: the lesson               entities + facts
+  metadata: type, scope,         (Neo4j)
+  confidence (JSON)
 ```
 
-### Components
+## Why Graphiti
 
-**ExecutionRecorder**
-- Captures task context (prompt, response, success flag)
-- Tracks changed files and repository details
-- Output: `ExecutionRecord` dataclass
+Vector-only memory finds similar text but can't say that *AuthService depends on TokenService*, or that a fact stopped being true last week. Graphiti extracts entities and relationships from each episode and keeps them **bi-temporal**: when a later episode contradicts a fact, the old fact is invalidated rather than deleted. This project uses that directly: invalidated facts are never recalled, so the agent isn't fed decisions that were later reversed.
 
-**AdmissionPolicy**
-- Filters trivial operations (e.g., "list files")
-- Rejects failed executions
-- Blocks secrets/credentials
-- Output: `admit` boolean + reason
+## How it works
 
-**MetadataEnricher**
-- Builds repository-scoped `group_id`
-- Adds workspace context
-- Output: enriched episode body
+- **One memory = one episode.** The episode is named `memory:<uuid>`; its body is the human-readable lesson Graphiti extracts from; its `source_description` carries the memory's metadata as JSON (type, repository, branch, module, service, confidence, tags). Search results are Graphiti *facts*, and each fact lists the episodes that support it, so every hit maps back to a typed memory with its scope and confidence intact.
+- **Scoped per repository and branch.** Each repository/branch pair is its own Graphiti `group_id`. Names like `owner/repo` or `feature/x` are made safe for Graphiti's group-id rules (`acme/api` → `acme-api`).
+- **Updates are versions.** Graphiti is append-only, so an update writes a new episode for the same memory and then removes the old one. Facts only the old version supported disappear with it.
+- **Deduplication.** A new lesson that closely matches an existing memory of the same type reinforces it (confidence +0.05, merged content) instead of adding a near-copy.
+- **Fails open.** Every Graphiti call has a timeout and retries transient failures (connection resets, Neo4j `ServiceUnavailable`) with backoff. After a failed connection it waits 30 s before trying again, instead of paying the connection timeout on every call. Search returns nothing when the graph is down, so the agent runs without memory rather than failing.
 
-**GraphitiAdapter**
-- Wrapper around Graphiti SDK
-- Handles connection pooling
-- Error handling with fallback
+## Design decisions
 
----
+| Decision | Why | Trade-off |
+|---|---|---|
+| Delegate extraction to Graphiti | Entity resolution and temporal invalidation are the hard part; Graphiti does them | Extraction quality depends on the LLM Graphiti is configured with |
+| Metadata in the episode, not a second database | Nothing to keep in sync; deleting the episode deletes everything | Metadata filters run after search, so the service over-fetches (3× the limit) |
+| Rank-based relevance | Graphiti returns ranked facts without scores; inventing scores would be false precision | Scores mean "position in Graphiti's ranking", lightly weighted by memory importance |
+| Heuristic classification (whole-word cues) | Deterministic and free; Graphiti already spends an LLM call per episode | Misses lessons phrased without cue words; those are stored as `implementation` |
 
-## Design Principles
+The review that led to this design, including what was broken before, is in [docs/DESIGN_REVIEW.md](docs/DESIGN_REVIEW.md).
 
-1. **Delegate to Graphiti**: Don't reimplement entity extraction or embeddings
-2. **Admission focus**: Our job is deciding *what* to remember, not *how* to store it
-3. **Graceful degradation**: Memory failures don't break agent execution
-4. **Repository isolation**: Each repo's knowledge is separate (`group_id`)
-5. **Evidence first**: Verify capabilities before assuming (see Architecture Audit)
+## Run it
 
----
-
-## Features
-
-Implemented:
-- [x] Execution recording with context capture
-- [x] Rule-based admission policy
-- [x] Secret detection (basic patterns)
-- [x] Repository isolation via Graphiti `group_id`
-- [x] Metadata enrichment (repo/branch/workspace)
-- [x] Graphiti SDK integration
-- [x] 27 unit tests (all passing)
-
-Not implemented:
-- [ ] Entity extraction quality benchmarks
-- [ ] Retrieval quality metrics
-- [ ] Admission precision tracking
-- [ ] Performance benchmarks at scale
-- [ ] Long-running graph evolution tests
-
----
-
-## Project Structure
-
-```
-openhands-graphiti-memory/
-├── src/                          # Source code
-│   ├── knowledge_admission_mvp.py
-│   ├── data_models.py
-│   ├── backend_interface.py
-│   ├── pipeline_builder.py
-│   ├── admission_classifier.py
-│   ├── graphiti_provider.py
-│   ├── graphiti_adapter.py
-│   └── graphiti_memory/         # Main memory module
-├── tests/                        # Test suite
-├── examples/                     # Usage examples
-├── scripts/                      # Utility scripts
-├── mocks/                        # Test mocks
-└── pyproject.toml                # Package config
-```
-
----
-
-## Installation
-
-### Prerequisites
-
-- Python 3.10+
-- Neo4j 5.x (local or remote)
-- Docker (optional, for Neo4j)
-
-### Setup
-
-1. Install dependencies:
-```bash
-pip install -e .
-```
-
-2. Start Neo4j (Docker):
-```bash
-docker-compose up -d
-```
-
-Or use existing Neo4j instance:
-```
-NEO4J_URI=bolt://localhost:7687
-NEO4J_USER=neo4j
-NEO4J_PASSWORD=password
-```
-
-3. Verify installation:
-```bash
-bash scripts/verify_installation.sh
-```
-
----
-
-## Usage
-
-### Basic Example
-
-```python
-from src.knowledge_admission_mvp import (
-    GraphitiAdapter,
-    KnowledgeAdmissionPipeline,
-    ExecutionRecorder
-)
-
-# Connect to Graphiti
-adapter = GraphitiAdapter(
-    uri="bolt://localhost:7687",
-    user="neo4j",
-    password="password"
-)
-
-# Create pipeline
-pipeline = KnowledgeAdmissionPipeline(adapter)
-
-# Record execution
-recorder = ExecutionRecorder()
-record = recorder.record(
-    task_id="task-123",
-    prompt="AuthService depends on TokenService",
-    response="Implemented JWT validation in auth/service.py",
-    repository="myorg/myapp",
-    branch="main",
-    workspace_path="/workspace",
-    success=True,
-    changed_files=["auth/service.py", "auth/models.py"]
-)
-
-# Process and store
-await pipeline.process_execution(record)
-```
-
-### Repository Isolation
-
-Each repository uses a separate `group_id`:
-
-```python
-# Automatic isolation
-group_id = f"repo_{repository}_branch_{branch}"
-
-# Search within repository scope
-results = await graphiti.search(
-    query="authentication implementation",
-    group_id=group_id
-)
-```
-
-### Admission Filtering
-
-Automatic rejection of:
-- Failed executions
-- Trivial operations (file listing, directory changes)
-- Secrets/credentials (patterns: `password`, `api_key`, `token`, etc.)
-- Executions without file changes
-
----
-
-## Development
-
-### Running Tests
+Requires Python 3.10+, Neo4j 5 and an OpenAI-compatible LLM endpoint for Graphiti.
 
 ```bash
-# Run all tests
-pytest tests/ -v
-
-# Run with coverage
-pytest tests/ --cov=src
-
-# Specific test
-pytest tests/test_knowledge_admission.py -v
-```
-
-Test coverage: 27 tests
-- Admission filtering: 5 tests
-- Metadata enrichment: 2 tests
-- Execution recording: 2 tests
-- Governance: 4 tests
-- Repository isolation: 2 tests
-- Pipeline integration: 5 tests
-- Parameterized scenarios: 7 tests
-
-### Development Setup
-
-```bash
-# Install dev dependencies
+docker compose up -d neo4j                 # Neo4j 5 on bolt://localhost:7687
+cp .env.example .env                       # GRAPHITI_DATABASE_*, GRAPHITI_LLM_*, GRAPHITI_REPOSITORY_SCOPE
 pip install -e ".[dev]"
-
-# Run linter
-ruff check src/
-
-# Run type checker
-mypy src/
-
-# Format code
-black src/
+python -m graphiti_memory.mcp.server       # MCP server over stdio
 ```
 
----
+**MCP tools:** `remember_architecture`, `remember_decision`, `remember_bug_fix`, `remember_convention`, `remember_relationship`, `search_memory`, `update_memory`, `delete_memory`, `recent_changes`, `get_status`.
 
-## Current Limitations
+**OpenHands hooks:**
 
-### Not Benchmarked
+```python
+from graphiti_memory.config.settings import GraphitiConfig
+from graphiti_memory.integration.openhands_hooks import OpenHandsMemoryIntegration, TaskContext
 
-These are unknowns (not "good" or "bad", just untested):
+memory = OpenHandsMemoryIntegration(GraphitiConfig())
+await memory.initialize()
 
-1. **Entity extraction quality**: Does Graphiti extract "AuthService" or generic "Authentication Service"?
-   
-2. **Admission precision**: What percentage of stored memories are actually useful?
+ctx = TaskContext(task="Fix token refresh race", repository="acme/api", branch="main")
+before = await memory.pre_task_hook(ctx.task, ctx)        # before.memory_context → prepend to the agent prompt
+# ... agent works ...
+after = await memory.post_task_hook(ctx.task, result_text, ctx)   # stored / updated / rejected counts
+```
 
-3. **Retrieval quality**: Does "explain auth flow" return relevant entities?
+## Tests
 
-4. **Scale performance**: Latency at 10K, 50K, 100K episodes?
+```bash
+ruff check src && ruff format --check src
+mypy src/graphiti_memory        # strict
+pytest -q                       # 39 tests
+```
 
-5. **Long-running behavior**: Graph quality after 30 days of continuous use?
+The service tests run against an in-memory stand-in for Graphiti that returns **real `graphiti-core` types** (`EntityEdge`, `EpisodicNode`), covering fact→memory mapping, metadata filters, repository isolation, invalidated facts, update versioning, deletion, fail-open search, retry and timeouts. CI runs all of it on Python 3.10–3.13.
 
-### Known Constraints
+## Layout
 
-- Admission policy is rule-based (no ML)
-- Secret detection uses regex patterns only
-- No semantic deduplication (relies on Graphiti)
-- Batch processing only (not real-time)
-- No memory expiration/decay
+```
+src/graphiti_memory/
+  client/        Graphiti adapter: retries, timeouts, safe group ids, reconnect backoff
+  service/       memory service (store, search, update, delete, dedupe) and scorer
+  integration/   OpenHands pre/post-task hooks and context builder
+  mcp/           MCP server exposing the memory tools
+  pipeline.py    before/after-task pipeline and lesson classification
+  models.py      typed memories (architecture, decision, bug fix, convention, ...)
+  tests/         unit and service tests, Graphiti stand-in
+examples/        quickstart, integration example, Bedrock proxy smoke test
+docs/            architecture diagrams, redesign notes, design review
+```
 
----
+## Limitations
 
-## References
-
-- [Graphiti Documentation](https://help.getzep.com/graphiti)
-- [Graphiti GitHub](https://github.com/getzep/graphiti)
-- [OpenHands](https://github.com/All-Hands-AI/openhands)
-- [Neo4j Python Driver](https://neo4j.com/docs/python-manual/current/)
-
----
-
-## License
-
-MIT
+- Not yet measured: extraction quality and retrieval precision on a labelled set.
+- The context builder's code-index source is a placeholder; only Graphiti is queried.
+- Classification is cue-word based, so the memory type can be wrong for unusually phrased lessons. The content is stored either way.

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 import sys
+from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
-from typing import Any, Iterator
+from datetime import datetime, timezone
+from typing import Any
 from uuid import UUID
 
 import structlog
@@ -16,7 +17,7 @@ from structlog.processors import JSONRenderer
 from graphiti_memory.config.settings import GraphitiConfig
 
 
-def configure_logging(config: GraphitiConfig) -> structlog.BoundLogger:
+def configure_logging(config: GraphitiConfig) -> structlog.stdlib.BoundLogger:
     """Configure structured logging for the memory system."""
     # Set log level
     logging.basicConfig(
@@ -44,7 +45,8 @@ def configure_logging(config: GraphitiConfig) -> structlog.BoundLogger:
         cache_logger_on_first_use=True,
     )
 
-    return structlog.get_logger("graphiti_memory")
+    logger: structlog.stdlib.BoundLogger = structlog.get_logger("graphiti_memory")
+    return logger
 
 
 class MemoryMetrics:
@@ -89,11 +91,7 @@ class MemoryMetrics:
 
     def get_avg_retrieval_latency_ms(self) -> float:
         """Get average retrieval latency in milliseconds."""
-        return (
-            self.total_retrieval_time_ms / self.retrieval_count
-            if self.retrieval_count > 0
-            else 0.0
-        )
+        return self.total_retrieval_time_ms / self.retrieval_count if self.retrieval_count > 0 else 0.0
 
     def get_avg_storage_latency_ms(self) -> float:
         """Get average storage latency in milliseconds."""
@@ -130,8 +128,8 @@ class MemoryLogger:
         metadata: dict[str, Any] | None = None,
     ) -> Iterator[None]:
         """Context manager to log an operation with timing."""
-        start_time = datetime.utcnow()
-        context = {
+        start_time = datetime.now(timezone.utc)
+        context: dict[str, Any] = {
             "operation": operation,
             "start_time": start_time.isoformat(),
         }
@@ -144,7 +142,7 @@ class MemoryLogger:
 
         try:
             yield
-            latency_ms = (datetime.utcnow() - start_time).total_seconds() * 1000
+            latency_ms = (datetime.now(timezone.utc) - start_time).total_seconds() * 1000
             context["latency_ms"] = round(latency_ms, 2)
             context["status"] = "success"
 
@@ -160,7 +158,7 @@ class MemoryLogger:
                     self.metrics.record_update()
 
         except Exception as e:
-            latency_ms = (datetime.utcnow() - start_time).total_seconds() * 1000
+            latency_ms = (datetime.now(timezone.utc) - start_time).total_seconds() * 1000
             context["latency_ms"] = round(latency_ms, 2)
             context["status"] = "error"
             context["error_type"] = type(e).__name__

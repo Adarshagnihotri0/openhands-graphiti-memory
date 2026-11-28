@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import Tool, TextContent
+from mcp.types import TextContent, Tool
 
 from graphiti_memory.client.graphiti_client import GraphitiClient
 from graphiti_memory.config.settings import GraphitiConfig
@@ -65,10 +64,25 @@ class GraphitiMemoryMCPServer:
                         "properties": {
                             "title": {"type": "string", "description": "Brief title for this architecture"},
                             "content": {"type": "string", "description": "Detailed architecture description"},
-                            "component_type": {"type": "string", "description": "Type of component (service, database, api, etc.)"},
-                            "dependencies": {"type": "array", "items": {"type": "string"}, "description": "Component dependencies"},
-                            "interfaces": {"type": "array", "items": {"type": "string"}, "description": "Exposed interfaces"},
-                            "responsibilities": {"type": "array", "items": {"type": "string"}, "description": "Component responsibilities"},
+                            "component_type": {
+                                "type": "string",
+                                "description": "Type of component (service, database, api, etc.)",
+                            },
+                            "dependencies": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Component dependencies",
+                            },
+                            "interfaces": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Exposed interfaces",
+                            },
+                            "responsibilities": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Component responsibilities",
+                            },
                             "module": {"type": "string", "description": "Module path"},
                             "service": {"type": "string", "description": "Service name"},
                         },
@@ -82,10 +96,17 @@ class GraphitiMemoryMCPServer:
                         "type": "object",
                         "properties": {
                             "title": {"type": "string", "description": "Decision title"},
-                            "decision_type": {"type": "string", "description": "Type of decision (pattern, library, architecture)"},
+                            "decision_type": {
+                                "type": "string",
+                                "description": "Type of decision (pattern, library, architecture)",
+                            },
                             "rationale": {"type": "string", "description": "Why this decision was made"},
                             "content": {"type": "string", "description": "Detailed decision description"},
-                            "alternatives_considered": {"type": "array", "items": {"type": "string"}, "description": "Alternatives considered"},
+                            "alternatives_considered": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Alternatives considered",
+                            },
                             "trade_offs": {"type": "string", "description": "Trade-offs of the decision"},
                         },
                         "required": ["title", "decision_type", "rationale", "content"],
@@ -98,10 +119,17 @@ class GraphitiMemoryMCPServer:
                         "type": "object",
                         "properties": {
                             "title": {"type": "string", "description": "Bug fix title"},
-                            "bug_type": {"type": "string", "description": "Type of bug (race condition, null pointer, logic)"},
+                            "bug_type": {
+                                "type": "string",
+                                "description": "Type of bug (race condition, null pointer, logic)",
+                            },
                             "root_cause": {"type": "string", "description": "Root cause of the bug"},
                             "solution": {"type": "string", "description": "Solution implemented"},
-                            "symptoms": {"type": "array", "items": {"type": "string"}, "description": "Symptoms observed"},
+                            "symptoms": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Symptoms observed",
+                            },
                             "prevention": {"type": "string", "description": "How to prevent similar bugs"},
                             "module": {"type": "string", "description": "Module path"},
                         },
@@ -115,11 +143,22 @@ class GraphitiMemoryMCPServer:
                         "type": "object",
                         "properties": {
                             "title": {"type": "string", "description": "Convention title"},
-                            "convention_type": {"type": "string", "description": "Type of convention (naming, structure, pattern)"},
+                            "convention_type": {
+                                "type": "string",
+                                "description": "Type of convention (naming, structure, pattern)",
+                            },
                             "rule": {"type": "string", "description": "The convention rule"},
                             "rationale": {"type": "string", "description": "Why this convention exists"},
-                            "examples": {"type": "array", "items": {"type": "string"}, "description": "Examples of the convention"},
-                            "anti_patterns": {"type": "array", "items": {"type": "string"}, "description": "Anti-patterns to avoid"},
+                            "examples": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Examples of the convention",
+                            },
+                            "anti_patterns": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Anti-patterns to avoid",
+                            },
                         },
                         "required": ["title", "convention_type", "rule", "rationale"],
                     },
@@ -133,7 +172,10 @@ class GraphitiMemoryMCPServer:
                             "title": {"type": "string", "description": "Relationship title"},
                             "source_entity": {"type": "string", "description": "Source entity name"},
                             "target_entity": {"type": "string", "description": "Target entity name"},
-                            "relation_type": {"type": "string", "description": "Relationship type (DEPENDS_ON, USES, IMPLEMENTS, etc.)"},
+                            "relation_type": {
+                                "type": "string",
+                                "description": "Relationship type (DEPENDS_ON, USES, IMPLEMENTS, etc.)",
+                            },
                             "properties": {"type": "object", "description": "Relationship properties"},
                             "module": {"type": "string", "description": "Module path"},
                         },
@@ -149,7 +191,17 @@ class GraphitiMemoryMCPServer:
                             "query": {"type": "string", "description": "Search query"},
                             "memory_types": {
                                 "type": "array",
-                                "items": {"type": "string", "enum": ["architecture", "decision", "bug_fix", "convention", "relationship", "implementation"]},
+                                "items": {
+                                    "type": "string",
+                                    "enum": [
+                                        "architecture",
+                                        "decision",
+                                        "bug_fix",
+                                        "convention",
+                                        "relationship",
+                                        "implementation",
+                                    ],
+                                },
                                 "description": "Filter by memory types",
                             },
                             "min_confidence": {"type": "number", "description": "Minimum confidence (0-1)"},
@@ -213,7 +265,7 @@ class GraphitiMemoryMCPServer:
                 if not self.client.is_connected:
                     await self.client.initialize()
 
-                result = None
+                result: dict[str, Any] | None = None
 
                 if name == "remember_architecture":
                     uuid = await self.service.remember_architecture(
@@ -307,6 +359,8 @@ class GraphitiMemoryMCPServer:
                         tags=arguments.get("tags"),
                     )
                     updated = await self.service.update_memory(update)
+                    if updated is None:
+                        raise ValueError(f"memory {arguments['uuid']} not found")
                     result = {
                         "uuid": str(updated.uuid),
                         "message": "Memory updated successfully",
@@ -366,7 +420,6 @@ class GraphitiMemoryMCPServer:
 
 async def main() -> None:
     """Main entry point for MCP server."""
-    import os
 
     # Load configuration from environment
     config = GraphitiConfig()

@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-from datetime import datetime
-from uuid import uuid4
-
 import pytest
 
 from graphiti_memory.config.settings import GraphitiConfig
@@ -224,6 +220,7 @@ class TestMemoryModels:
         )
 
         assert query.query_text == "find authentication service"
+        assert query.memory_types is not None
         assert len(query.memory_types) == 2
         assert query.limit == 20
 
@@ -298,8 +295,8 @@ class TestConfiguration:
     def test_config_validation(self):
         """Test configuration validation."""
         # Invalid group_id should raise error
-        with pytest.raises(ValueError):
-            config = GraphitiConfig(group_id="invalid group id!")
+        with pytest.raises(ValueError, match="group_id"):
+            GraphitiConfig(group_id="invalid group id!")
 
 
 @pytest.mark.asyncio
@@ -308,23 +305,24 @@ class TestMemoryService:
 
     async def test_store_and_retrieve_memory(self, config):
         """Test storing and retrieving a memory."""
-        from graphiti_memory.client.graphiti_client import GraphitiClient
-        from graphiti_memory.service.memory_service import MemoryService
-        from graphiti_memory.models import ArchitectureMemory, MemoryQuery
-        
         # Skip if no API key
         import os
+
+        from graphiti_memory.client.graphiti_client import GraphitiClient
+        from graphiti_memory.models import ArchitectureMemory, MemoryQuery
+        from graphiti_memory.service.memory_service import MemoryService
+
         if not os.getenv("OPENAI_API_KEY"):
             pytest.skip("Requires OPENAI_API_KEY environment variable")
-        
+
         # Initialize client and service
         logger = MemoryLogger(config)
         client = GraphitiClient(config, logger)
         await client.initialize()
-        
+
         scorer = MemoryScorer(config, logger)
         service = MemoryService(config, client, scorer, logger)
-        
+
         try:
             # Store a memory
             memory = ArchitectureMemory(
@@ -333,43 +331,40 @@ class TestMemoryService:
                 component_type="service",
                 dependencies=["MockService"],
                 repository="test_repo",
-                confidence=0.9
+                confidence=0.9,
             )
-            
+
             await service.store_memory(memory)
-            
+
             # Retrieve it
-            query = MemoryQuery(
-                query_text="Test Architecture",
-                repositories=["test_repo"],
-                limit=1
-            )
-            
+            query = MemoryQuery(query_text="Test Architecture", repositories=["test_repo"], limit=1)
+
             results = await service.search_memories(query)
-            
+
             assert len(results) > 0, "Should retrieve stored memory"
             assert results[0].memory.title == "Test Architecture"
-            
+
         finally:
             await client.close()
 
     async def test_search_memories(self, config):
         """Test searching for memories."""
-        from graphiti_memory.client.graphiti_client import GraphitiClient
-        from graphiti_memory.service.memory_service import MemoryService
-        from graphiti_memory.models import DecisionMemory, MemoryQuery
-        
         import os
+
+        from graphiti_memory.client.graphiti_client import GraphitiClient
+        from graphiti_memory.models import DecisionMemory, MemoryQuery
+        from graphiti_memory.service.memory_service import MemoryService
+
         if not os.getenv("OPENAI_API_KEY"):
             pytest.skip("Requires OPENAI_API_KEY environment variable")
-        
+
         logger = MemoryLogger(config)
         client = GraphitiClient(config, logger)
         await client.initialize()
-        
+
         scorer = MemoryScorer(config, logger)
         service = MemoryService(config, client, scorer, logger)
-        
+
         try:
             # Store a decision
             memory = DecisionMemory(
@@ -379,42 +374,39 @@ class TestMemoryService:
                 rationale="Need ACID transactions",
                 alternatives_considered=["MongoDB"],
                 repository="test_repo",
-                confidence=0.85
+                confidence=0.85,
             )
-            
+
             await service.store_memory(memory)
-            
+
             # Search for it
-            query = MemoryQuery(
-                query_text="database choice",
-                repositories=["test_repo"],
-                limit=5
-            )
-            
+            query = MemoryQuery(query_text="database choice", repositories=["test_repo"], limit=5)
+
             results = await service.search_memories(query)
-            
+
             assert len(results) > 0, "Should find relevant memories"
-            
+
         finally:
             await client.close()
 
     async def test_deduplication(self, config):
         """Test duplicate detection."""
-        from graphiti_memory.client.graphiti_client import GraphitiClient
-        from graphiti_memory.service.memory_service import MemoryService
-        from graphiti_memory.models import BugFixMemory, MemoryQuery
-        
         import os
+
+        from graphiti_memory.client.graphiti_client import GraphitiClient
+        from graphiti_memory.models import BugFixMemory, MemoryQuery
+        from graphiti_memory.service.memory_service import MemoryService
+
         if not os.getenv("OPENAI_API_KEY"):
             pytest.skip("Requires OPENAI_API_KEY environment variable")
-        
+
         logger = MemoryLogger(config)
         client = GraphitiClient(config, logger)
         await client.initialize()
-        
+
         scorer = MemoryScorer(config, logger)
         service = MemoryService(config, client, scorer, logger)
-        
+
         try:
             # Store same memory twice
             memory1 = BugFixMemory(
@@ -425,9 +417,9 @@ class TestMemoryService:
                 solution="Fixed condition",
                 prevention="Add tests",
                 repository="test_repo",
-                confidence=0.8
+                confidence=0.8,
             )
-            
+
             memory2 = BugFixMemory(
                 title="Duplicate Test",
                 content="Fixed bug in test module",
@@ -436,25 +428,21 @@ class TestMemoryService:
                 solution="Fixed condition",
                 prevention="Add tests",
                 repository="test_repo",
-                confidence=0.8
+                confidence=0.8,
             )
-            
+
             await service.store_memory(memory1)
             await service.store_memory(memory2)
-            
+
             # Should deduplicate
-            query = MemoryQuery(
-                query_text="bug fix test",
-                repositories=["test_repo"],
-                limit=10
-            )
-            
+            query = MemoryQuery(query_text="bug fix test", repositories=["test_repo"], limit=10)
+
             results = await service.search_memories(query)
-            
+
             # Should have only one result (deduped)
             duplicates = [r for r in results if r.memory.title == "Duplicate Test"]
             assert len(duplicates) <= 1, "Should deduplicate similar memories"
-            
+
         finally:
             await client.close()
 
