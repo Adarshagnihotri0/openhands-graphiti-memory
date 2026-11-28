@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [
-    { name = "OpenHands Team", email = "openhands@all-hands.dev" }
+    { name = "Adarsh Agnihotri" }
 ]
 
 dependencies = [

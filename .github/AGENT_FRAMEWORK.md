@@ -41,7 +41,7 @@ This repository uses a structured agent system to maintain separation of concern
 - Recommend solutions
 - Use terms like "dead code", "legacy", "broken"
 
-**Example Output:** `.github/ANALYSIS_REPORT.md`
+**Example Output:** an analysis report written to `.github/`
 
 ---
 
