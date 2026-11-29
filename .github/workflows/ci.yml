@@ -35,9 +35,10 @@ jobs:
       - run: docker build -t graphiti-memory .
       - name: Image starts and lists the MCP tools over stdio
         run: |
-          printf '%s\n' \
-            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
-            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            | timeout 30 docker run -i --rm graphiti-memory | tee out.jsonl
+          # Keep stdin open briefly: at end of input the server exits, possibly before replying.
+          { printf '%s\n' \
+              '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+              '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+              '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'; sleep 5; } \
+            | timeout 60 docker run -i --rm graphiti-memory | tee out.jsonl
           grep -q '"remember_bug_fix"' out.jsonl
