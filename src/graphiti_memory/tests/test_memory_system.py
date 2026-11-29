@@ -21,8 +21,7 @@ from graphiti_memory.utils.logging import MemoryLogger
 def config():
     """Create test configuration."""
     return GraphitiConfig(
-        database_provider="falkordb",
-        database_uri="redis://localhost:6379",
+        database_uri="bolt://localhost:7687",
         llm_provider="openai",
         llm_model="gpt-4o-mini",
         repository_scope="test_repo",
@@ -277,7 +276,7 @@ class TestConfiguration:
         """Test default configuration values."""
         config = GraphitiConfig()
 
-        assert config.database_provider == "neo4j"
+        assert config.database_name == "neo4j"
         assert config.llm_model == "gpt-4o-mini"
         assert config.retrieval_limit == 10
         assert config.confidence_threshold == 0.7
@@ -449,3 +448,51 @@ class TestMemoryService:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestGraphitiConstruction:
+    """build_graphiti must point every client at the configured endpoint, not Graphiti's OpenAI defaults."""
+
+    def test_embedder_and_reranker_follow_the_llm_endpoint(self):
+        from graphiti_core.cross_encoder.openai_reranker_client import OpenAIRerankerClient
+        from graphiti_core.embedder.openai import OpenAIEmbedder
+        from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient
+
+        from graphiti_memory.client.graphiti_client import build_graphiti
+
+        config = GraphitiConfig(
+            llm_provider="openai_compatible",
+            llm_api_key="proxy-key",
+            llm_base_url="http://localhost:3000/v1",
+            embedder_model="amazon.titan-embed-text-v2",
+            embedder_dimension=512,
+            database_name="memory",
+            semaphore_limit=4,
+        )
+        graphiti = build_graphiti(config)
+        embedder = graphiti.embedder
+        assert isinstance(embedder, OpenAIEmbedder)
+
+        assert isinstance(graphiti.llm_client, OpenAIGenericClient)
+        assert embedder.config.base_url == "http://localhost:3000/v1"
+        assert embedder.config.api_key == "proxy-key"
+        assert embedder.config.embedding_model == "amazon.titan-embed-text-v2"
+        assert embedder.config.embedding_dim == 512
+        reranker = graphiti.cross_encoder
+        assert isinstance(reranker, OpenAIRerankerClient)
+        assert str(reranker.client.base_url).startswith("http://localhost:3000/v1")
+        assert graphiti.driver._database == "memory"
+        assert graphiti.max_coroutines == 4
+
+    def test_embedder_can_use_its_own_key_and_endpoint(self):
+        from graphiti_core.embedder.openai import OpenAIEmbedder
+
+        from graphiti_memory.client.graphiti_client import build_graphiti
+
+        graphiti = build_graphiti(
+            GraphitiConfig(llm_api_key="llm", embedder_api_key="emb", embedder_base_url="http://embed:8080/v1")
+        )
+        embedder = graphiti.embedder
+        assert isinstance(embedder, OpenAIEmbedder)
+        assert embedder.config.api_key == "emb"
+        assert embedder.config.base_url == "http://embed:8080/v1"

@@ -70,7 +70,49 @@ one reinforcement.
 - Naive `datetime.utcnow()` timestamps were mixed with timezone-aware ones from Graphiti.
 - `pytest` was configured to look in a directory that does not exist.
 
+## 7. Second pass: the MCP server, configuration and packaging
+
+The memory core was correct after the first pass; the ways of running it were not.
+
+- **The MCP server could not talk to a client.** Logging went to stdout, which is the JSON-RPC
+  channel of a stdio server, so the first log line corrupted the protocol. Logs now go to
+  stderr, and a test starts the real server process and checks that stdout carries only
+  JSON-RPC.
+- **Tool failures looked like successes.** Errors were returned as ordinary text results, so
+  the agent could not tell that a call failed. They are now raised, and the SDK answers with
+  `isError: true`. `get_status` no longer blocks for the connection timeout when Neo4j is down.
+- **`recent_changes` ran a semantic search for the empty string**, so it could not return the
+  memories of the last N days. It now reads episodes by time (`retrieve_episodes`).
+- **Embeddings and reranking ignored the configuration.** No embedder or cross-encoder was
+  passed to Graphiti, so its defaults read `OPENAI_API_KEY` and called api.openai.com even when
+  the LLM was pointed at a proxy, and `GRAPHITI_EMBEDDER_MODEL` had no effect. All three
+  clients are now built from the settings, and `openai_compatible` selects the Chat
+  Completions client that proxies and gateways implement.
+- **Ten settings did nothing** (`embedder_provider`, `fallback_to_cache`, `cache_ttl_seconds`,
+  `enable_tracing`, `semantic_weight`, `graph_weight`, `memory_expiration_days`,
+  `database_name`, `semaphore_limit`, `embedder_api_key`), and `llm_provider` /
+  `database_provider` accepted values (Anthropic, Azure, FalkorDB) that were silently
+  replaced by OpenAI and Neo4j. Unused settings are gone; `database_name`, `semaphore_limit`
+  and the embedder settings are wired to Graphiti; providers accept only what is implemented.
+- **Importing the package needed an undeclared dependency.** `config/__init__` imported a port
+  detector that used `requests`, which only arrived transitively. The detector belonged to one
+  example and moved there (now `httpx`). The dependency `graphiti-core[neo4j]>=0.29.1` named
+  an extra that does not exist and allowed versions without the APIs the client uses; it is
+  now `graphiti-core>=0.32,<1`.
+- **The Docker image could not build** (it copied `graphiti_memory/` and an `architecture.svg`
+  that do not exist, and installed before copying the source), and the compose file ran the
+  stdio server as a daemon behind an HTTP health check it could never pass. The image now
+  builds the package and runs `graphiti-memory-mcp` for a client to start with `docker run
+  -i`; compose runs Neo4j only. CI builds the image and lists the tools through it.
+- **The context builder never queried memory.** Without pre-fetched results it returned empty
+  context ("Code Index MCP is hypothetical"). It now searches the memory service it is given,
+  and merges a code index only when one is passed in. Injected lines now carry each memory's
+  type and title instead of the first 100 characters of its content.
+- **Smaller:** a `graphiti-memory-mcp` command; the server reports its own version, not the MCP
+  SDK's; a `py.typed` marker so the strict types reach users; a clear error when no LLM key is
+  set; an example and a "milestone 0" mock that imported modules that do not exist are removed.
+
 ## What remains
 
-Extraction and retrieval quality are not measured on a labelled set, the context builder's
-code-index source is a placeholder, and classification is heuristic.
+Extraction and retrieval quality are not measured on a labelled set, no code-index integration
+ships with the context builder, only Neo4j is supported, and classification is heuristic.

@@ -20,6 +20,7 @@ from graphiti_memory.models import (
     DecisionMemory,
     MemoryBase,
     MemoryQuery,
+    MemoryType,
     MemoryUpdate,
     RelationshipMemory,
     SearchResult,
@@ -179,6 +180,27 @@ class MemoryService:
             latency_ms = (datetime.now(timezone.utc) - started).total_seconds() * 1000
             self.logger.log_search_query(query.query_text, len(results), latency_ms)
             return results
+
+    async def recent_memories(
+        self, days: int, memory_type: MemoryType | None = None, limit: int = 20
+    ) -> list[MemoryBase]:
+        """Memories stored in the last ``days`` days, newest first. Failures return []."""
+        query = MemoryQuery(query_text="", time_range_days=days, memory_types=[memory_type] if memory_type else None)
+        try:
+            # Over-fetch: other episodes in the group and older versions are filtered out below.
+            episodes = await self.client.recent_episodes(self._group_ids(query), last_n=limit * 5)
+        except Exception as error:
+            self.logger.log_graphiti_failure(error, "recent_memories")
+            return []
+        seen: set[UUID] = set()
+        memories: list[MemoryBase] = []
+        for episode in episodes:
+            memory = self._memory_from_episode(episode)
+            if memory is None or memory.uuid in seen or not self._matches_filters(memory, query):
+                continue
+            seen.add(memory.uuid)
+            memories.append(memory)
+        return memories[:limit]
 
     async def update_memory(self, update: MemoryUpdate) -> MemoryBase | None:
         """Write a new version of a memory; older versions are removed once it is stored."""

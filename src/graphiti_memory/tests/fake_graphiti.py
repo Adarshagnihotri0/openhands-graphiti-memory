@@ -92,6 +92,11 @@ class FakeGraphitiClient(GraphitiClient):
         found = [e for e in self.episodes.values() if e.name == name]
         return sorted(found, key=lambda e: e.created_at, reverse=True)
 
+    async def recent_episodes(self, group_ids: list[str], last_n: int) -> list[EpisodicNode]:
+        self._check()
+        found = [e for e in self.episodes.values() if e.group_id in group_ids]
+        return sorted(found, key=lambda e: e.valid_at, reverse=True)[:last_n]
+
     async def remove_episode(self, episode_uuid: str) -> None:
         self._check()
         self.episodes.pop(episode_uuid, None)

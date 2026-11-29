@@ -8,28 +8,22 @@ This script demonstrates how to:
 3. Search and retrieve memories
 4. Use the automatic memory pipeline
 
-Usage:
+Usage (Neo4j from docker-compose.yml, an LLM key in GRAPHITI_LLM_API_KEY):
+    pip install -e .
     python examples/quickstart.py
 """
 
 import asyncio
-import os
-from datetime import datetime
 
-# Add parent directory to path
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from graphiti_memory.config.settings import GraphitiConfig
 from graphiti_memory.client.graphiti_client import GraphitiClient
+from graphiti_memory.config.settings import GraphitiConfig
+from graphiti_memory.models import MemoryQuery
 from graphiti_memory.service.memory_scorer import MemoryScorer
 from graphiti_memory.service.memory_service import MemoryService
-from graphiti_memory.models import MemoryQuery
 from graphiti_memory.utils.logging import MemoryLogger
 
 
-async def main():
+async def main() -> None:
     """Main quickstart demonstration."""
 
     print("=" * 80)
@@ -39,15 +33,8 @@ async def main():
 
     # Step 1: Initialize Configuration
     print("Step 1: Initializing configuration...")
-    config = GraphitiConfig(
-        database_provider="neo4j",
-        database_uri=os.getenv("GRAPHITI_DATABASE_URI", "bolt://localhost:7687"),
-        database_user=os.getenv("GRAPHITI_DATABASE_USER", "neo4j"),
-        database_password=os.getenv("GRAPHITI_DATABASE_PASSWORD", "password"),
-        llm_api_key=os.getenv("GRAPHITI_LLM_API_KEY", ""),
-        repository_scope="quickstart_demo",
-        group_id="demo_project",
-    )
+    # Everything else (database, LLM, embeddings) comes from GRAPHITI_* variables or .env.
+    config = GraphitiConfig(repository_scope="quickstart_demo", group_id="demo_project")
     print(f"  ✓ Repository: {config.repository_scope}")
     print(f"  ✓ Group ID: {config.get_scoped_group_id()}")
     print()
@@ -61,7 +48,7 @@ async def main():
 
     scorer = MemoryScorer(config, logger)
     service = MemoryService(config, client, scorer, logger)
-    print(f"  ✓ Memory service ready")
+    print("  ✓ Memory service ready")
     print()
 
     # Step 3: Store Architecture Knowledge
@@ -84,7 +71,10 @@ async def main():
         title="JWT Token Strategy",
         decision_type="security",
         rationale="Stateless JWT tokens enable horizontal scaling without session storage",
-        content="Selected JWT tokens for authentication to support microservices architecture. Tokens expire after 15 minutes with automatic refresh.",
+        content=(
+            "Selected JWT tokens for authentication to support microservices architecture. "
+            "Tokens expire after 15 minutes with automatic refresh."
+        ),
         alternatives_considered=["Session cookies", "OAuth2 tokens"],
         trade_offs="Cannot revoke tokens immediately without blacklist",
     )
@@ -184,7 +174,7 @@ async def main():
     # Step 11: Cleanup
     print("Step 11: Cleaning up...")
     await client.close()
-    print(f"  ✓ Client disconnected")
+    print("  ✓ Client disconnected")
     print()
 
     print("=" * 80)

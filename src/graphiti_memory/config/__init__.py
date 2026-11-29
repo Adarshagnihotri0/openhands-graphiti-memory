@@ -1,6 +1,5 @@
-"""Configuration module for Graphiti memory system."""
+"""Configuration."""
 
-from .port_detector import PortDetector
 from .settings import GraphitiConfig
 
-__all__ = ["GraphitiConfig", "PortDetector"]
+__all__ = ["GraphitiConfig"]

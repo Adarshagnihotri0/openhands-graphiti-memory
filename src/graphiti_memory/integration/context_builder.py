@@ -13,10 +13,18 @@ This prevents context flooding and ensures optimal prompt injection.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from graphiti_memory.config.settings import GraphitiConfig
+from graphiti_memory.models import MemoryQuery
+
+if TYPE_CHECKING:
+    from graphiti_memory.service.memory_service import MemoryService
+
+#: Searches a code index for a task: returns symbols with ``name``, ``type``, ``file``, ``score`` …
+CodeSearch = Callable[[str], Awaitable[list[Any]]]
 
 
 @dataclass
@@ -50,16 +58,17 @@ class ContextBuilder:
     Merges, deduplicates, ranks, and summarizes context from multiple sources.
 
     Usage:
-        builder = ContextBuilder(config)
-        context = await builder.build_context(
-            task="Fix authentication race condition",
-            max_tokens=2000
-        )
-        # Inject context into OpenHands prompt
+        builder = ContextBuilder(config, memory=service)        # optionally code_search=...
+        context = await builder.build_context("Fix authentication race condition", max_tokens=2000)
+        prompt = f"{context}\n\nTask: ..."
     """
 
-    def __init__(self, config: GraphitiConfig) -> None:
+    def __init__(
+        self, config: GraphitiConfig, memory: MemoryService | None = None, code_search: CodeSearch | None = None
+    ) -> None:
         self.config = config
+        self.memory = memory
+        self.code_search = code_search
         self.max_memories = 5
         self.max_code_symbols = 10
         self.default_token_budget = 2000
@@ -85,9 +94,11 @@ class ContextBuilder:
         """
         budget = TokenBudget(max_tokens or self.default_token_budget)
 
-        # Query both sources if not provided
+        # Query whatever wasn't provided
         if graphiti_results is None or code_index_results is None:
-            graphiti_results, code_index_results = await self._query_sources(task)
+            fetched_memories, fetched_symbols = await self._query_sources(task)
+            graphiti_results = fetched_memories if graphiti_results is None else graphiti_results
+            code_index_results = fetched_symbols if code_index_results is None else code_index_results
 
         # Merge with source attribution
         merged = self._merge_sources(graphiti_results, code_index_results)
@@ -105,19 +116,12 @@ class ContextBuilder:
         return self._format_context(selected, task)
 
     async def _query_sources(self, task: str) -> tuple[list[Any], list[Any]]:
-        """
-        Query both Graphiti and Code Index in parallel.
-        """
-        # Note: Code Index MCP is hypothetical
-        # In production, this would call the actual Code Index MCP
-
-        # For now, we'll query Graphiti and return empty for code index
-        # TODO: Replace with actual Code Index MCP integration
-
-        graphiti_results: list[Any] = []  # Would query actual Graphiti
-        code_index_results: list[Any] = []  # Would query Code Index MCP
-
-        return graphiti_results, code_index_results
+        """Search memory and, when configured, the code index for this task."""
+        memories: list[Any] = []
+        if self.memory is not None:
+            memories = list(await self.memory.search_memories(MemoryQuery(query_text=task, limit=self.max_memories)))
+        symbols = list(await self.code_search(task)) if self.code_search is not None else []
+        return memories, symbols
 
     def _merge_sources(self, graphiti_results: list[Any], code_index_results: list[Any]) -> list[ContextSource]:
         """
@@ -143,7 +147,7 @@ class ContextBuilder:
                 )
             )
 
-        # Add Code Index symbols (hypothetical structure)
+        # Code index symbols: name, type, file_path, line_number, relevance_score, optional definition
         for sym in code_index_results:
             merged.append(
                 ContextSource(
@@ -306,15 +310,11 @@ class ContextBuilder:
             lines.append("Project knowledge:")
 
             for i, item in enumerate(from_graphiti, 1):
-                # Truncate content
-                content = item.content[:100]
-                if len(item.content) > 100:
-                    content += "..."
-
-                # Add confidence indicator
-                confidence_str = "✓" if item.confidence >= 0.9 else ""
-
-                lines.append(f"  {i}. {content} {confidence_str}")
+                content = item.content if len(item.content) <= 280 else item.content[:280].rstrip() + "…"
+                verified = " ✓" if item.confidence >= 0.9 else ""
+                title = item.metadata.get("title")
+                headline = f"[{item.source_type}] {title}" if title else f"[{item.source_type}]"
+                lines.append(f"  {i}. {headline}{verified}: {content}")
 
                 # Add metadata
                 if item.metadata.get("module"):
@@ -345,29 +345,3 @@ class ContextBuilder:
         Rough approximation: 1 token ≈ 4 characters
         """
         return len(text) // 4
-
-
-# Example usage
-"""
-async def build_context_for_task(task: str) -> str:
-    builder = ContextBuilder(config)
-    
-    # Query Graphiti via integration hooks
-    graphiti_results = await memory_integration.pre_task_hook(task)
-    
-    # Query Code Index MCP (hypothetical)
-    code_results = await code_index_mcp.search_symbols(task, limit=10)
-    
-    # Build merged context
-    context = await builder.build_context(
-        task=task,
-        graphiti_results=graphiti_results,
-        code_index_results=code_results,
-        max_tokens=2000
-    )
-    
-    return context
-
-# Inject into OpenHands prompt
-prompt = f"{context}\n\nTask: {task}"
-"""

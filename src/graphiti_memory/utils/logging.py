@@ -20,9 +20,11 @@ from graphiti_memory.config.settings import GraphitiConfig
 def configure_logging(config: GraphitiConfig) -> structlog.stdlib.BoundLogger:
     """Configure structured logging for the memory system."""
     # Set log level
+    # stderr, never stdout: as an MCP stdio server, stdout carries the JSON-RPC protocol,
+    # and a single log line there breaks the client's connection.
     logging.basicConfig(
         format="%(message)s",
-        stream=sys.stdout,
+        stream=sys.stderr,
         level=getattr(logging, config.log_level),
     )
 
@@ -37,7 +39,7 @@ def configure_logging(config: GraphitiConfig) -> structlog.stdlib.BoundLogger:
             structlog.processors.StackInfoRenderer(),
             structlog.processors.format_exc_info,
             structlog.processors.UnicodeDecoder(),
-            JSONRenderer() if config.log_level == "DEBUG" else ConsoleRenderer(),
+            ConsoleRenderer(colors=False) if config.log_level == "DEBUG" else JSONRenderer(),
         ],
         wrapper_class=structlog.stdlib.BoundLogger,
         context_class=dict,

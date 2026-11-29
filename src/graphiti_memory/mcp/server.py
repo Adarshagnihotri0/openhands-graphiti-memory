@@ -11,6 +11,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, Tool
 
+from graphiti_memory import __version__
 from graphiti_memory.client.graphiti_client import GraphitiClient
 from graphiti_memory.config.settings import GraphitiConfig
 from graphiti_memory.models import MemoryQuery, MemoryType, MemoryUpdate
@@ -46,7 +47,7 @@ class GraphitiMemoryMCPServer:
         self.service = MemoryService(config, self.client, self.scorer, self.logger)
 
         # Create MCP server
-        self.server = Server("graphiti-memory-server")
+        self.server = Server("graphiti-memory-server", version=__version__)
         self._setup_handlers()
 
     def _setup_handlers(self) -> None:
@@ -259,10 +260,9 @@ class GraphitiMemoryMCPServer:
 
         @self.server.call_tool()
         async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
-            """Execute a tool call."""
+            """Execute a tool call. Errors are raised so the SDK reports them with isError=true."""
             try:
-                # Ensure client is initialized
-                if not self.client.is_connected:
+                if name != "get_status" and not self.client.is_connected:
                     await self.client.initialize()
 
                 result: dict[str, Any] | None = None
@@ -372,31 +372,29 @@ class GraphitiMemoryMCPServer:
                     result = {"deleted": deleted, "message": "Memory deleted" if deleted else "Memory not found"}
 
                 elif name == "recent_changes":
-                    query = MemoryQuery(
-                        query_text="",  # Empty query for recent memories
-                        time_range_days=arguments["days"],
-                        memory_types=[MemoryType(arguments["memory_type"])] if "memory_type" in arguments else None,
+                    memories = await self.service.recent_memories(
+                        days=arguments["days"],
+                        memory_type=MemoryType(arguments["memory_type"]) if "memory_type" in arguments else None,
                         limit=arguments.get("limit", 20),
                     )
-                    results = await self.service.search_memories(query)
                     result = {
                         "memories": [
                             {
-                                "title": r.memory.title,
-                                "type": r.memory.memory_type.value,
-                                "created_at": r.memory.created_at.isoformat(),
-                                "uuid": str(r.memory.uuid),
+                                "title": m.title,
+                                "type": m.memory_type.value,
+                                "created_at": m.created_at.isoformat(),
+                                "uuid": str(m.uuid),
                             }
-                            for r in results
+                            for m in memories
                         ],
-                        "count": len(results),
+                        "count": len(memories),
                     }
 
                 elif name == "get_status":
                     result = {
                         "connected": self.client.is_connected,
                         "config": {
-                            "database": self.config.database_provider,
+                            "database": self.config.database_name,
                             "repository": self.config.repository_scope,
                             "branch": self.config.branch_scope,
                             "group_id": self.config.get_scoped_group_id(),
@@ -405,12 +403,13 @@ class GraphitiMemoryMCPServer:
                     }
 
                 else:
-                    result = {"error": f"Unknown tool: {name}"}
+                    raise ValueError(f"unknown tool: {name}")
 
                 return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
-            except Exception as e:
-                return [TextContent(type="text", text=json.dumps({"error": str(e)}))]
+            except KeyError as e:
+                # Raising makes the MCP SDK answer with isError=true, so the agent sees the failure.
+                raise ValueError(f"{name}: missing required argument {e}") from e
 
     async def run(self) -> None:
         """Run the MCP server."""
@@ -419,15 +418,18 @@ class GraphitiMemoryMCPServer:
 
 
 async def main() -> None:
-    """Main entry point for MCP server."""
+    """Run the MCP server over stdio with settings from the environment."""
+    server = GraphitiMemoryMCPServer(GraphitiConfig())
+    try:
+        await server.run()
+    finally:
+        await server.client.close()
 
-    # Load configuration from environment
-    config = GraphitiConfig()
 
-    # Create and run server
-    server = GraphitiMemoryMCPServer(config)
-    await server.run()
+def cli() -> None:
+    """Console entry point: ``graphiti-memory-mcp``."""
+    asyncio.run(main())
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    cli()

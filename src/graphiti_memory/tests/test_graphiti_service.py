@@ -180,3 +180,39 @@ async def test_calls_time_out(config) -> None:
     client = GraphitiClient(config, MemoryLogger(config), graphiti=_FlakyGraph(failures=0, delay=5))  # type: ignore[arg-type]
     with pytest.raises(GraphTimeoutError):
         await client.search_edges("q", ["g"], 5)
+
+
+async def test_recent_memories_are_newest_first_and_filtered_by_type(parts):
+    _, service, _ = parts
+    first = await service.remember_decision(
+        title="Use Postgres", decision_type="database", rationale="ACID", content="Postgres stores orders."
+    )
+    second = await service.remember_bug_fix(
+        title="Fix race", bug_type="race condition", root_cause="shared cache", solution="lock it"
+    )
+
+    recent = await service.recent_memories(days=7)
+    assert [m.uuid for m in recent] == [second, first]
+
+    bugs = await service.recent_memories(days=7, memory_type=MemoryType.BUG_FIX)
+    assert [m.uuid for m in bugs] == [second]
+
+
+async def test_recent_memories_fail_open(parts):
+    client, service, _ = parts
+    client.fail_with = ConnectionError("down")
+    assert await service.recent_memories(days=7) == []
+
+
+async def test_context_builder_queries_memory_when_given_a_service(parts):
+    from graphiti_memory.integration.context_builder import ContextBuilder
+
+    _, service, _ = parts
+    await service.remember_bug_fix(
+        title="Token refresh race",
+        bug_type="race condition",
+        root_cause="two refreshes share one token",
+        solution="serialize refresh with a lock",
+    )
+    context = await ContextBuilder(service.config, memory=service).build_context("token refresh race", max_tokens=500)
+    assert "Token refresh race" in context
