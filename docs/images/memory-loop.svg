@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 700" width="1240" height="700" role="img" aria-labelledby="t d">
+  <title id="t">Remember after a task, recall before the next</title>
+  <desc id="d">When an OpenHands task ends, its lesson is classified, checked for near-duplicates (a duplicate reinforces the existing memory), and stored as a Graphiti episode named memory:uuid with its metadata. Graphiti extracts entities and bi-temporal facts into Neo4j, scoped per repository and branch. When the next task starts, facts are searched with BM25, vectors and the graph, invalidated facts are dropped, facts are mapped back to their memories, filtered, and injected into the prompt.</desc>
+  <defs>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#59636e"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0969da"/></marker>
+    <marker id="n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1a7f37"/></marker>
+    <marker id="e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1a7f37"/></marker>
+    <marker id="x" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#afb8c1"/></marker>
+  </defs>
+  <style>
+    .t{font:700 22px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}
+    .h{font:600 16px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}
+    .hs{font:600 14px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}
+    .s{font:400 13px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#59636e}
+    .m{font:500 12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#1f2328}
+    .z{font:600 12px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#59636e;letter-spacing:.06em}
+    .l{font:600 12.5px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#0969da}
+    .lg{font:600 12px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#1a7f37}
+    .lk{font:600 12px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#59636e}
+    .lr{font:600 11.5px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#cf222e}
+    .node{font:600 12.5px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}
+  </style>
+  <rect x="1" y="1" width="1238" height="698" rx="18" fill="#fff" stroke="#d1d9e0"/>
+  <text x="40" y="52" class="t">Remember after a task, recall before the next</text>
+  <text x="40" y="78" class="s">Each lesson is a Graphiti episode. Facts that stop being true are invalidated, never recalled.</text>
+
+  <!-- ═════ REMEMBER ═════ -->
+  <text x="40" y="122" class="z">REMEMBER · TASK ENDS</text>
+  <rect x="40" y="138" width="340" height="44" rx="10" fill="#f6f8fa" stroke="#d1d9e0"/>
+  <text x="210" y="165" text-anchor="middle" class="hs">OpenHands task + result</text>
+  <line x1="210" y1="182" x2="210" y2="202" stroke="#59636e" stroke-width="2" marker-end="url(#g)"/>
+
+  <rect x="40" y="206" width="340" height="64" rx="10" fill="#fff" stroke="#d1d9e0"/>
+  <text x="210" y="232" text-anchor="middle" class="hs">Classify the lesson</text>
+  <text x="210" y="254" text-anchor="middle" class="s">bug fix · decision · convention · …</text>
+  <line x1="210" y1="270" x2="210" y2="290" stroke="#59636e" stroke-width="2" marker-end="url(#g)"/>
+
+  <rect x="40" y="294" width="340" height="52" rx="10" fill="#fff" stroke="#d1d9e0"/>
+  <text x="210" y="325" text-anchor="middle" class="hs">Near-duplicate of the same type?</text>
+
+  <path d="M120 346 L120 380" stroke="#59636e" stroke-width="2" marker-end="url(#g)"/>
+  <text x="130" y="368" class="lk">no</text>
+  <path d="M300 346 L300 380" stroke="#59636e" stroke-width="2" marker-end="url(#g)"/>
+  <text x="310" y="368" class="lk">yes</text>
+  <rect x="226" y="384" width="154" height="62" rx="10" fill="#fff" stroke="#d1d9e0"/>
+  <text x="303" y="410" text-anchor="middle" class="hs">Reinforce it</text>
+  <text x="303" y="430" text-anchor="middle" class="s">confidence +0.05</text>
+
+  <rect x="40" y="384" width="170" height="232" rx="12" fill="#fff" stroke="#59636e" stroke-width="1.5"/>
+  <text x="125" y="410" text-anchor="middle" class="hs">New episode</text>
+  <rect x="54" y="422" width="142" height="26" rx="6" fill="#f6f8fa" stroke="#d1d9e0"/>
+  <text x="125" y="439" text-anchor="middle" class="m">memory:&lt;uuid&gt;</text>
+  <text x="56" y="472" class="lk">body</text>
+  <text x="56" y="490" class="s">the lesson, in words</text>
+  <text x="56" y="516" class="lk">metadata (JSON)</text>
+  <text x="56" y="534" class="m">type, repository,</text>
+  <text x="56" y="550" class="m">branch, module,</text>
+  <text x="56" y="566" class="m">confidence, tags</text>
+  <text x="56" y="596" class="s">updates = new version</text>
+
+  <!-- ═════ GRAPHITI ═════ -->
+  <rect x="440" y="138" width="360" height="478" rx="14" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="620" y="170" text-anchor="middle" class="h">Graphiti · Neo4j</text>
+  <text x="620" y="192" text-anchor="middle" class="s">extracts entities and bi-temporal facts</text>
+
+  <!-- mini graph -->
+  <rect x="460" y="214" width="320" height="286" rx="10" fill="#fff" stroke="#aceebb"/>
+  <rect x="478" y="244" width="118" height="30" rx="15" fill="#fff" stroke="#1a7f37" stroke-width="1.5"/>
+  <text x="537" y="264" text-anchor="middle" class="node">AuthService</text>
+  <rect x="644" y="244" width="120" height="30" rx="15" fill="#fff" stroke="#1a7f37" stroke-width="1.5"/>
+  <text x="704" y="264" text-anchor="middle" class="node">TokenService</text>
+  <line x1="596" y1="259" x2="640" y2="259" stroke="#1a7f37" stroke-width="1.6" marker-end="url(#e)"/>
+  <text x="618" y="238" text-anchor="middle" class="lg">depends on</text>
+
+  <rect x="650" y="340" width="108" height="30" rx="15" fill="#fff" stroke="#1a7f37" stroke-width="1.5"/>
+  <text x="704" y="360" text-anchor="middle" class="node">Redis</text>
+  <line x1="704" y1="274" x2="704" y2="336" stroke="#1a7f37" stroke-width="1.6" marker-end="url(#e)"/>
+  <text x="714" y="310" class="lg">caches in</text>
+
+  <rect x="478" y="340" width="118" height="30" rx="15" fill="#fff" stroke="#afb8c1" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="537" y="360" text-anchor="middle" class="node" style="fill:#8c959f">JWT v1</text>
+  <line x1="537" y1="274" x2="537" y2="336" stroke="#afb8c1" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#x)"/>
+  <text x="547" y="302" class="lk" style="fill:#8c959f">uses</text>
+  <rect x="478" y="380" width="118" height="22" rx="11" fill="#ffebe9" stroke="#ffcecb"/>
+  <text x="537" y="395" text-anchor="middle" class="lr">invalidated</text>
+
+  <rect x="478" y="430" width="286" height="52" rx="8" fill="#f6f8fa" stroke="#d1d9e0"/>
+  <text x="621" y="452" text-anchor="middle" class="s">each fact lists the episodes behind it</text>
+  <text x="621" y="471" text-anchor="middle" class="s">→ every hit maps back to a typed memory</text>
+
+  <rect x="460" y="516" width="320" height="34" rx="8" fill="#fff" stroke="#aceebb"/>
+  <text x="620" y="538" text-anchor="middle" class="m">group_id = repository + branch</text>
+  <text x="620" y="580" text-anchor="middle" class="s">timeouts and retries on every call;</text>
+  <text x="620" y="598" text-anchor="middle" class="s">down graph → empty recall, never an error</text>
+
+  <!-- arrows into / out of graphiti -->
+  <path d="M210 500 L 436 500" fill="none" stroke="#1a7f37" stroke-width="2" marker-end="url(#n)"/>
+  <text x="323" y="490" text-anchor="middle" class="lg">add_episode</text>
+  <path d="M800 300 L 856 300" fill="none" stroke="#0969da" stroke-width="2" marker-end="url(#b)"/>
+  <text x="828" y="290" text-anchor="middle" class="l">search</text>
+
+  <!-- ═════ RECALL ═════ -->
+  <text x="860" y="122" class="z">RECALL · TASK STARTS</text>
+  <rect x="860" y="138" width="340" height="44" rx="10" fill="#f6f8fa" stroke="#d1d9e0"/>
+  <text x="1030" y="165" text-anchor="middle" class="hs">OpenHands task description</text>
+  <line x1="1030" y1="182" x2="1030" y2="202" stroke="#59636e" stroke-width="2" marker-end="url(#g)"/>
+
+  <rect x="860" y="206" width="340" height="276" rx="12" fill="#fff" stroke="#d1d9e0"/>
+  <circle cx="886" cy="240" r="11" fill="#ddf4ff" stroke="#0969da"/><text x="886" y="244" text-anchor="middle" class="l">1</text>
+  <text x="906" y="236" class="hs">Search facts</text>
+  <text x="906" y="254" class="s">hybrid: BM25 + vectors + graph</text>
+  <circle cx="886" cy="294" r="11" fill="#ddf4ff" stroke="#0969da"/><text x="886" y="298" text-anchor="middle" class="l">2</text>
+  <text x="906" y="290" class="hs">Drop invalidated facts</text>
+  <text x="906" y="308" class="s">no reversed decisions reach the agent</text>
+  <circle cx="886" cy="348" r="11" fill="#ddf4ff" stroke="#0969da"/><text x="886" y="352" text-anchor="middle" class="l">3</text>
+  <text x="906" y="344" class="hs">Fact → episodes → memories</text>
+  <text x="906" y="362" class="s">typed memories with scope and confidence</text>
+  <circle cx="886" cy="402" r="11" fill="#ddf4ff" stroke="#0969da"/><text x="886" y="406" text-anchor="middle" class="l">4</text>
+  <text x="906" y="398" class="hs">Filter</text>
+  <text x="906" y="416" class="s">by type, repository, branch, confidence</text>
+  <circle cx="886" cy="456" r="11" fill="#ddf4ff" stroke="#0969da"/><text x="886" y="460" text-anchor="middle" class="l">5</text>
+  <text x="906" y="452" class="hs">Rank and limit</text>
+  <text x="906" y="470" class="s">most relevant first, up to the retrieval limit</text>
+  <line x1="1030" y1="482" x2="1030" y2="502" stroke="#0969da" stroke-width="2" marker-end="url(#b)"/>
+
+  <rect x="860" y="506" width="340" height="110" rx="12" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="1030" y="534" text-anchor="middle" class="hs">Injected into the agent's prompt</text>
+  <rect x="878" y="548" width="304" height="52" rx="7" fill="#fff" stroke="#0969da"/>
+  <text x="890" y="569" class="m">=== Relevant Project Memory ===</text>
+  <text x="890" y="588" class="m">1. [bug_fix] Token refresh race ✓</text>
+
+  <!-- footer -->
+  <line x1="40" y1="646" x2="1200" y2="646" stroke="#d1d9e0"/>
+  <text x="40" y="674" class="s">Runs as <tspan class="hs">OpenHands hooks</tspan> or as an <tspan class="hs">MCP server</tspan> with 10 tools for any MCP client (stdio or Docker).</text>
+</svg>

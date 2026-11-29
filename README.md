@@ -2,20 +2,7 @@
 
 **Long-term project memory for OpenHands agents, on a temporal knowledge graph.** After a task, the agent's lesson (a bug's root cause, a design decision, a convention) is stored as a [Graphiti](https://github.com/getzep/graphiti) episode. Before the next task, the facts Graphiti extracted are searched and the memories they came from are injected into the agent's context. It runs as OpenHands hooks or as an MCP server any MCP client can use.
 
-```
- OpenHands task ends                                   OpenHands task starts
-        │ task + result                                        │ task description
-        ▼                                                      ▼
-  classify (bug fix / decision / convention / ...)      search Graphiti facts (hybrid: BM25 + vectors + graph)
-        │                                                      │ drop facts Graphiti has invalidated
-  near-duplicate? ── yes ─► reinforce existing memory          │ fact → source episodes → memories
-        │ no                                                   │ filter by type, scope, confidence
-        ▼                                                      ▼
-  episode "memory:<uuid>"  ──►  Graphiti extracts       "=== Relevant Project Memory ===" injected into the prompt
-  body: the lesson               entities + facts
-  metadata: type, scope,         (Neo4j)
-  confidence (JSON)
-```
+<p align="center"><img src="docs/images/memory-loop.svg" alt="When a task ends, its lesson is classified, deduplicated and stored as a Graphiti episode with metadata. Graphiti extracts entities and bi-temporal facts into Neo4j per repository and branch. When the next task starts, facts are searched, invalidated facts dropped, mapped back to memories, filtered and injected into the prompt." width="100%"></p>
 
 ## Why Graphiti
 
