@@ -2,7 +2,7 @@
 """Store and recall a memory with every model call going through an OpenAI-compatible proxy.
 
 Graphiti needs an LLM (to extract facts), an embedder and a reranker. Here all three go through
-a local Bedrock proxy such as https://github.com/Adarshagnihotri0/bedrock-proxysetup:
+a local Bedrock proxy such as https://github.com/Adarshagnihotri0/bedrock-evidence-gateway:
 
     BEDROCK_PROXY_URL=http://localhost:3000 \\
     GRAPHITI_LLM_MODEL=zai.glm-5 GRAPHITI_EMBEDDER_MODEL=amazon.titan-embed-text-v2 \\
